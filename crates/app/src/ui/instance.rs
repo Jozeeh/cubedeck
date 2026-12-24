@@ -288,6 +288,7 @@ impl CubeDeck {
         let id = inst.id;
         let root = self.state.root.clone().unwrap_or_default();
         let dir = ops::resolve_dir(&root, &inst.dir);
+        self.state.request_disk_usage(id);
         let cores = self.state.sys.cpus().len().max(1) as f32;
         let running = self.state.running.get(&id);
         let cpu_text = match running {
@@ -307,7 +308,7 @@ impl CubeDeck {
             ),
             _ => format!("de {} MB asignada", inst.memory_mb),
         };
-        let disk = ops::dir_size(&dir);
+        let disk = self.state.disk_usage.get(&id).copied();
         let players = running.map(|r| r.players.clone()).unwrap_or_default();
 
         let metric_card = |label: &str, glyph_str: &'static str, value: String, sub: String| -> Div {
@@ -335,7 +336,7 @@ impl CubeDeck {
             .w_full()
             .child(metric_card("CPU", "◉", cpu_text, format!("{cores:.0} núcleos")))
             .child(metric_card("MEMORIA", "▦", mem_text, mem_sub))
-            .child(metric_card("DISCO", "▤", format_bytes(disk), "carpeta de la instancia".to_string()))
+            .child(metric_card("DISCO", "▤", disk.map(format_bytes).unwrap_or_else(|| "…".into()), "carpeta de la instancia".to_string()))
             .child(metric_card(
                 "JUGADORES",
                 "♟",
@@ -1372,7 +1373,14 @@ impl CubeDeck {
         let backup_dir = ops::instance_backup_dir(&root, &inst.name);
         let backups = ops::list_backups(&backup_dir);
         let total_size: u64 = backups.iter().map(|b| b.size).sum();
-        let dir_size = ops::dir_size(&ops::resolve_dir(&root, &inst.dir));
+        self.state.request_disk_usage(id);
+        let dir_size = self
+            .state
+            .disk_usage
+            .get(&id)
+            .copied()
+            .map(format_bytes)
+            .unwrap_or_else(|| "…".to_string());
 
         let rows: Vec<AnyElement> = backups
             .iter()
@@ -1526,7 +1534,7 @@ impl CubeDeck {
                     .gap_2()
                     .child(label_section("ESPACIO"))
                     .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(19.)).text_color(navy()).child(format_bytes(total_size)))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("en {} backups · instancia {}", backups.len(), format_bytes(dir_size))))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("en {} backups · instancia {dir_size}", backups.len())))
                     .child(hrule_soft())
                     .child(label_section("POLÍTICA"))
                     .child(div().text_size(px(9.5)).text_color(ink_soft()).child("Los backups se guardan en backups/<instancia>/ como zip. El origen se marca como manual o auto."))

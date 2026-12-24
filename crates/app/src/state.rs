@@ -1,7 +1,7 @@
 //! Estado de la aplicación: tablero, store, procesos vivos, log unificado,
 //! programaciones y tareas en segundo plano.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -97,6 +97,10 @@ pub enum BgResult {
         result: Result<PathBuf, String>,
     },
     UpdateCheck(Result<String, String>),
+    DiskUsage {
+        instance_id: i64,
+        bytes: u64,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -142,6 +146,8 @@ pub struct AppState {
     pub schedules: Vec<Schedule>,
     pub next_schedule_id: u64,
     pub javas: Vec<JavaInstall>,
+    pub disk_usage: HashMap<i64, u64>,
+    disk_pending: HashSet<i64>,
     pub toast: Option<Toast>,
     pub update_status: Option<(bool, String)>,
     last_schedule_check: Instant,
@@ -168,6 +174,8 @@ impl AppState {
             schedules: Vec::new(),
             next_schedule_id: 1,
             javas: Vec::new(),
+            disk_usage: HashMap::new(),
+            disk_pending: HashSet::new(),
             toast: None,
             update_status: None,
             last_schedule_check: Instant::now(),
@@ -203,6 +211,8 @@ impl AppState {
             schedules: Vec::new(),
             next_schedule_id: 1,
             javas: Vec::new(),
+            disk_usage: HashMap::new(),
+            disk_pending: HashSet::new(),
             toast: None,
             update_status: None,
             last_schedule_check: Instant::now(),
@@ -254,6 +264,8 @@ impl AppState {
             let _ = save_prefs(&self.prefs);
         }
         self.downloads.clear();
+        self.disk_usage.clear();
+        self.disk_pending.clear();
         self.schedules = schedule::load_schedules(&root);
         self.next_schedule_id = self.schedules.iter().map(|s| s.id).max().unwrap_or(0) + 1;
         self.rebuild_log_from_events(events);
@@ -774,6 +786,24 @@ impl AppState {
     // Backups, descargas, despliegue y actualizaciones
     // -----------------------------------------------------------------
 
+    /// Pide el tamaño en disco de una instancia sin bloquear la interfaz.
+    /// El resultado llega por `BgResult::DiskUsage` y se cachea en `disk_usage`.
+    pub fn request_disk_usage(&mut self, instance_id: i64) {
+        if self.disk_pending.contains(&instance_id) || self.disk_usage.contains_key(&instance_id) {
+            return;
+        }
+        let (Some(root), Some(inst)) = (self.root.clone(), self.board.find_instance(instance_id).cloned()) else {
+            return;
+        };
+        let dir = ops::resolve_dir(&root, &inst.dir);
+        self.disk_pending.insert(instance_id);
+        let tx = self.bg_tx.clone();
+        std::thread::spawn(move || {
+            let bytes = ops::dir_size(&dir);
+            let _ = tx.send(BgResult::DiskUsage { instance_id, bytes });
+        });
+    }
+
     pub fn spawn_backup(&mut self, instance_id: i64, kind: &str) {
         let (Some(root), Some(inst)) = (self.root.clone(), self.board.find_instance(instance_id).cloned()) else {
             self.toast_err("No se encontró la instancia para el backup.");
@@ -1175,6 +1205,10 @@ impl AppState {
                     Ok(message) => self.update_status = Some((false, message)),
                     Err(e) => self.update_status = Some((true, e)),
                 },
+                BgResult::DiskUsage { instance_id, bytes } => {
+                    self.disk_pending.remove(&instance_id);
+                    self.disk_usage.insert(instance_id, bytes);
+                }
             }
         }
 
