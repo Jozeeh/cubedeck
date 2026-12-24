@@ -7,7 +7,7 @@ use std::process::Command;
 
 use chrono::{Local, TimeZone};
 use gpui::prelude::*;
-use gpui::{div, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
+use gpui::{div, AnyElement, ClickEvent, Context, Div, ExternalPaths, FontWeight, SharedString, Window};
 
 use super::home::{kind_version, provider_label};
 use super::project::level_color;
@@ -1539,6 +1539,8 @@ impl CubeDeck {
                     .child(title("Archivos de la instancia", 24.)),
             );
         let show_db = self.db_view.instance_id == Some(id) && self.db_view.path.is_some();
+        let dir_drop = dir.clone();
+        let rel_drop = rel.clone();
         let list_pane = div()
             .flex()
             .flex_col()
@@ -1593,6 +1595,7 @@ impl CubeDeck {
             content = content.child(self.db_panel_for(id, cx));
         }
         let body = card()
+            .id("files-drop-body")
             .flex_1()
             .min_h(px(0.))
             .w_full()
@@ -1614,8 +1617,41 @@ impl CubeDeck {
                     .text_size(fs(8.))
                     .text_color(mute())
                     .child(format!("{count} elementos · {}", format_bytes(total_size)))
-                    .child("clic en un archivo para abrirlo en el editor integrado · los .db se abren en el visor SQLite"),
+                    .child("suelta archivos aquí · los .jar van a /plugins · clic en un archivo para abrir el editor integrado"),
             )
+            .on_drop(cx.listener(move |this, paths: &ExternalPaths, _window, cx| {
+                let inside_plugins = rel_drop == "plugins" || rel_drop.starts_with("plugins/");
+                let jar_target = if inside_plugins {
+                    None
+                } else {
+                    Some(dir_drop.join("plugins"))
+                };
+                let (copied_here, copied_plugins, skipped, errors) =
+                    copy_dropped_files(paths.paths(), &dir_drop, jar_target.as_deref());
+                for name in &copied_here {
+                    this.state.log_event(Some(id), "info", &format!("Archivo soltado: {name}"));
+                }
+                for name in &copied_plugins {
+                    this.state.log_event(Some(id), "info", &format!("Plugin desplegado: {name}"));
+                }
+                let mut parts: Vec<String> = Vec::new();
+                if !copied_here.is_empty() {
+                    parts.push(format!("{} archivo(s) en esta carpeta", copied_here.len()));
+                }
+                if !copied_plugins.is_empty() {
+                    parts.push(format!("{} .jar en /plugins", copied_plugins.len()));
+                }
+                if !parts.is_empty() {
+                    this.state.toast_ok(format!("Soltado: {}", parts.join(" · ")));
+                }
+                for err in &errors {
+                    this.state.toast_err(format!("No se pudo copiar: {err}"));
+                }
+                if skipped > 0 {
+                    this.state.toast_err(format!("{skipped} elemento(s) ignorados: sólo se aceptan archivos"));
+                }
+                cx.notify();
+            }))
             .into_any_element();
         div()
             .flex()
@@ -2120,6 +2156,7 @@ impl CubeDeck {
         let inst_dir_rel = inst.dir.clone();
         let dir_up_header = dir_for_upload.clone();
         let dir_up_zone = dir_for_upload.clone();
+        let dir_for_drop = dir.clone();
 
         // Cabecera fiel a Pencil: INSTANCIA · CAPA CUBEDECK / Plugins de esta instancia.
         let header = div()
@@ -2269,6 +2306,51 @@ impl CubeDeck {
                         }
                     }
                 });
+            }))
+            .on_drop(cx.listener(move |this, paths: &ExternalPaths, _window, cx| {
+                let target = dir_for_drop.clone();
+                let _ = fs::create_dir_all(&target);
+                let mut copied: Vec<String> = Vec::new();
+                let mut skipped = 0usize;
+                for p in paths.paths() {
+                    let is_jar = p
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.eq_ignore_ascii_case("jar"))
+                        .unwrap_or(false);
+                    if !is_jar || !p.is_file() {
+                        skipped += 1;
+                        continue;
+                    }
+                    let Some(name) = p.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                        continue;
+                    };
+                    match fs::copy(p, target.join(&name)) {
+                        Ok(_) => copied.push(name),
+                        Err(e) => this.state.toast_err(format!("No se pudo copiar {name}: {e}")),
+                    }
+                }
+                if !copied.is_empty() {
+                    for name in &copied {
+                        this.state.log_event(Some(id), "info", &format!("Plugin desplegado: {name}"));
+                    }
+                    if this.state.running.contains_key(&id) {
+                        let _ = this.state.send_command(id, "reload confirm");
+                        this.state.toast_ok(format!(
+                            "{} plugin(s) soltados en /plugins · recarga en caliente enviada",
+                            copied.len()
+                        ));
+                    } else {
+                        this.state.toast_ok(format!(
+                            "{} plugin(s) soltados en /plugins · se aplicará al arrancar",
+                            copied.len()
+                        ));
+                    }
+                }
+                if skipped > 0 {
+                    this.state.toast_err(format!("{skipped} elemento(s) ignorados: sólo se aceptan .jar"));
+                }
+                cx.notify();
             }));
 
         let table_header = div()
@@ -4762,4 +4844,97 @@ fn db_error_box(view: &dbview::DbView) -> Option<AnyElement> {
             .child(div().text_size(fs(9.)).text_color(ink_soft()).child(e.clone()))
             .into_any_element()
     })
+}
+
+/// Copia los archivos soltados sobre la vista Archivos. Los .jar van a
+/// `jar_target` (normalmente `<dir>/plugins`) cuando se sueltan fuera de
+/// plugins; el resto va a `dir`. Devuelve (en_esta_carpeta, jars_en_plugins,
+/// ignorados, errores).
+fn copy_dropped_files(
+    paths: &[std::path::PathBuf],
+    dir: &Path,
+    jar_target: Option<&Path>,
+) -> (Vec<String>, Vec<String>, usize, Vec<String>) {
+    let mut here = Vec::new();
+    let mut jars = Vec::new();
+    let mut skipped = 0usize;
+    let mut errors = Vec::new();
+    for p in paths {
+        if !p.is_file() {
+            skipped += 1;
+            continue;
+        }
+        let Some(name) = p.file_name().map(|n| n.to_string_lossy().to_string()) else {
+            continue;
+        };
+        let is_jar = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("jar"))
+            .unwrap_or(false);
+        let dest_dir = if is_jar {
+            jar_target.unwrap_or(dir)
+        } else {
+            dir
+        };
+        if let Err(e) = fs::create_dir_all(dest_dir) {
+            errors.push(format!("{e}"));
+            continue;
+        }
+        match fs::copy(p, dest_dir.join(&name)) {
+            Ok(_) => {
+                if is_jar && jar_target.is_some() {
+                    jars.push(name);
+                } else {
+                    here.push(name);
+                }
+            }
+            Err(e) => errors.push(format!("{name}: {e}")),
+        }
+    }
+    (here, jars, skipped, errors)
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+
+    #[test]
+    fn dropped_files_route_jars_to_plugins_and_keep_the_rest() {
+        let base = std::env::temp_dir().join(format!("cubedeck_drop_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let src = base.join("src");
+        let dst = base.join("inst");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("notas.txt"), "hola").unwrap();
+        fs::write(src.join("AuroraCore-1.4.jar"), b"jar").unwrap();
+        let carpeta = src.join("carpeta");
+        fs::create_dir_all(&carpeta).unwrap();
+
+        let (here, jars, skipped, errors) = copy_dropped_files(
+            &[
+                src.join("notas.txt"),
+                src.join("AuroraCore-1.4.jar"),
+                carpeta.clone(),
+            ],
+            &dst,
+            Some(&dst.join("plugins")),
+        );
+        assert_eq!(here, vec!["notas.txt"]);
+        assert_eq!(jars, vec!["AuroraCore-1.4.jar"]);
+        assert_eq!(skipped, 1);
+        assert!(errors.is_empty());
+        assert!(dst.join("notas.txt").is_file());
+        assert!(dst.join("plugins").join("AuroraCore-1.4.jar").is_file());
+
+        // Dentro de plugins, un .jar se queda en la carpeta actual.
+        let (here2, jars2, _, _) = copy_dropped_files(
+            &[src.join("AuroraCore-1.4.jar")],
+            &dst.join("plugins"),
+            None,
+        );
+        assert_eq!(here2, vec!["AuroraCore-1.4.jar"]);
+        assert!(jars2.is_empty());
+        let _ = fs::remove_dir_all(&base);
+    }
 }
