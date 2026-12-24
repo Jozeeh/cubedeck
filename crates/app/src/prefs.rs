@@ -1,0 +1,162 @@
+//! Preferencias locales en `%APPDATA%\CubeDeck\prefs.txt`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prefs {
+    pub root: Option<String>,
+    pub java: Option<String>,
+    pub deploy_targets: Vec<String>,
+    pub console_autoscroll: bool,
+    pub editor_font_size: u32,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs {
+            root: None,
+            java: None,
+            deploy_targets: Vec::new(),
+            console_autoscroll: true,
+            editor_font_size: 13,
+        }
+    }
+}
+
+/// Carpeta de datos de la aplicación (`%APPDATA%\CubeDeck` en Windows).
+pub fn prefs_dir() -> PathBuf {
+    if let Ok(appdata) = std::env::var("APPDATA") {
+        if !appdata.is_empty() {
+            return PathBuf::from(appdata).join("CubeDeck");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            return PathBuf::from(home).join(".config").join("CubeDeck");
+        }
+    }
+    PathBuf::from(".cubedeck")
+}
+
+pub fn prefs_path() -> PathBuf {
+    prefs_dir().join("prefs.txt")
+}
+
+pub fn load_prefs() -> Prefs {
+    load_prefs_from(&prefs_path())
+}
+
+pub fn save_prefs(prefs: &Prefs) -> std::io::Result<()> {
+    save_prefs_to(&prefs_path(), prefs)
+}
+
+pub fn load_prefs_from(path: &Path) -> Prefs {
+    match fs::read_to_string(path) {
+        Ok(text) => parse_prefs(&text),
+        Err(_) => Prefs::default(),
+    }
+}
+
+pub fn save_prefs_to(path: &Path, prefs: &Prefs) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, render_prefs(prefs))
+}
+
+pub fn parse_prefs(text: &str) -> Prefs {
+    let mut prefs = Prefs::default();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        match key {
+            "root" if !value.is_empty() => prefs.root = Some(value.to_string()),
+            "java" if !value.is_empty() => prefs.java = Some(value.to_string()),
+            "deploy" if !value.is_empty() => {
+                prefs.deploy_targets = value
+                    .split(';')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+            }
+            "console_autoscroll" => prefs.console_autoscroll = parse_bool(value, true),
+            "editor_font_size" => {
+                prefs.editor_font_size = value.parse::<u32>().ok().filter(|v| (8..=32).contains(v)).unwrap_or(13)
+            }
+            _ => {}
+        }
+    }
+    prefs
+}
+
+pub fn render_prefs(prefs: &Prefs) -> String {
+    let mut out = String::new();
+    out.push_str("# CubeDeck · preferencias locales\n");
+    if let Some(root) = &prefs.root {
+        out.push_str(&format!("root={root}\n"));
+    }
+    if let Some(java) = &prefs.java {
+        out.push_str(&format!("java={java}\n"));
+    }
+    if !prefs.deploy_targets.is_empty() {
+        out.push_str(&format!("deploy={}\n", prefs.deploy_targets.join(";")));
+    }
+    out.push_str(&format!(
+        "console_autoscroll={}\n",
+        prefs.console_autoscroll
+    ));
+    out.push_str(&format!("editor_font_size={}\n", prefs.editor_font_size));
+    out
+}
+
+fn parse_bool(raw: &str, fallback: bool) -> bool {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => true,
+        "false" | "0" | "no" | "off" => false,
+        _ => fallback,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefs_roundtrip_to_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("CubeDeck").join("prefs.txt");
+        assert_eq!(load_prefs_from(&path), Prefs::default());
+
+        let prefs = Prefs {
+            root: Some("C:\\CubeDeck".into()),
+            java: Some("C:\\Program Files\\Eclipse Adoptium\\jdk-21\\bin\\java.exe".into()),
+            deploy_targets: vec!["D:\\servers\\prod".into(), "E:\\backup\\servers".into()],
+            console_autoscroll: false,
+            editor_font_size: 15,
+        };
+        save_prefs_to(&path, &prefs).unwrap();
+        assert_eq!(load_prefs_from(&path), prefs);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("root=C:\\CubeDeck"));
+        assert!(text.contains("java=C:\\Program Files"));
+        assert!(text.contains("deploy=D:\\servers\\prod;E:\\backup\\servers"));
+    }
+
+    #[test]
+    fn parse_ignores_unknown_keys_and_keeps_defaults() {
+        let prefs = parse_prefs("root=C:\\MC\nfoo=bar\nconsole_autoscroll=quizas\neditor_font_size=99\n");
+        assert_eq!(prefs.root.as_deref(), Some("C:\\MC"));
+        assert!(prefs.java.is_none());
+        assert!(prefs.console_autoscroll);
+        assert_eq!(prefs.editor_font_size, 13);
+        assert!(prefs.deploy_targets.is_empty());
+    }
+}

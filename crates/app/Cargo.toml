@@ -9,3 +9,23 @@ name = "cubedeck"
 path = "src/main.rs"
 
 [dependencies]
+gpui = "0.3"
+gpui_platform = "0.3"
+model.workspace = true
+store.workspace = true
+mc.workspace = true
+proc.workspace = true
+jars.workspace = true
+cfg.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+walkdir = "2"
+rfd = "0.15"
+sysinfo = { version = "0.32", default-features = false, features = ["system"] }
+ureq = { version = "2", default-features = false, features = ["tls"] }
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile.workspace = true
