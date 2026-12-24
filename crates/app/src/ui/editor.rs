@@ -20,6 +20,19 @@ fn default_config_template(inst: &model::Instance) -> String {
     )
 }
 
+/// True si el archivo se puede abrir y editar como texto en el editor integrado.
+pub fn is_editable_text_file(path: &std::path::Path) -> bool {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    !matches!(cfg::extension(path), cfg::Format::Unknown)
+        || matches!(
+            ext.as_str(),
+            "txt" | "log" | "conf" | "cfg" | "ini" | "md" | "sh" | "bat" | "csv" | "env"
+        )
+}
+
 /// Convierte los saltos de línea del texto al fin de línea configurado.
 fn apply_eol(text: &str, eol: &str) -> String {
     if crate::prefs::normalize_eol(eol) == "crlf" {
@@ -60,6 +73,42 @@ impl CubeDeck {
             let _ = fs::write(&path, default_config_template(&inst));
         }
         self.load_editor_file(inst.id, path, cx);
+    }
+
+    /// Abre un archivo de texto de la instancia en el editor integrado.
+    pub fn open_file_in_editor(
+        &mut self,
+        instance_id: i64,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !is_editable_text_file(&path) {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "El archivo".into());
+            self.state.toast_err(format!(
+                "{name} no es un archivo de texto editable."
+            ));
+            cx.notify();
+            return;
+        }
+        self.active_instance = Some(instance_id);
+        if let Some(inst) = self.state.board.find_instance(instance_id) {
+            if inst.project.is_some() {
+                self.active_project = inst.project;
+            }
+        }
+        self.load_editor_file(instance_id, path, cx);
+        self.editor.last_error = None;
+        if !self.tabs.contains(&Tab::Editor) {
+            self.tabs.push(Tab::Editor);
+        }
+        self.active = Tab::Editor;
+        self.focus_field = Some(Field::Editor);
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     pub fn load_editor_file(&mut self, instance_id: i64, path: PathBuf, cx: &mut Context<Self>) {
@@ -207,6 +256,22 @@ impl CubeDeck {
                     let active = self.editor.path.as_ref() == Some(&cfg_path);
                     out.push((format!("plugins/{plugin_name}/config.yml"), cfg_path, active));
                 }
+            }
+        }
+        // Si el archivo abierto no está en el árbol (por ejemplo, un log o un
+        // archivo abierto desde Archivos), se muestra resaltado arriba.
+        if let Some(current) = &self.editor.path {
+            if !out.iter().any(|(_, p, _)| p == current) {
+                let label = current
+                    .strip_prefix(&dir)
+                    .map(|r| r.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| {
+                        current
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    });
+                out.insert(0, (label, current.clone(), true));
             }
         }
         out
@@ -580,5 +645,30 @@ impl CubeDeck {
             ));
 
         div().flex().flex_row().flex_1().min_h(px(0.)).w_full().child(left).child(center).child(right)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editable_text_files_include_configs_and_logs() {
+        assert!(is_editable_text_file(std::path::Path::new("config.yml")));
+        assert!(is_editable_text_file(std::path::Path::new("server.properties")));
+        assert!(is_editable_text_file(std::path::Path::new("settings.json")));
+        assert!(is_editable_text_file(std::path::Path::new("logs/latest.log")));
+        assert!(is_editable_text_file(std::path::Path::new("notes.txt")));
+        assert!(!is_editable_text_file(std::path::Path::new("plugin.jar")));
+        assert!(!is_editable_text_file(std::path::Path::new("world/level.dat")));
+        assert!(!is_editable_text_file(std::path::Path::new("data.db")));
+    }
+
+    #[test]
+    fn eol_conversion_switches_between_lf_and_crlf() {
+        assert_eq!(apply_eol("a\nb\n", "lf"), "a\nb\n");
+        assert_eq!(apply_eol("a\r\nb\r\n", "lf"), "a\nb\n");
+        assert_eq!(apply_eol("a\nb\n", "crlf"), "a\r\nb\r\n");
+        assert_eq!(apply_eol("a\r\nb", "crlf"), "a\r\nb");
     }
 }

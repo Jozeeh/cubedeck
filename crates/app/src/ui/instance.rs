@@ -1203,9 +1203,11 @@ impl CubeDeck {
                 let name_c = name.clone();
                 let name_owned = name.clone();
                 let name_del = name.clone();
+                let name_edit = name.clone();
                 let path = dir.join(name);
                 let path_open = path.clone();
                 let path_open_row = path_open.clone();
+                let path_open_btn = path_open.clone();
                 let path_rename = path.clone();
                 let path_delete = path.clone();
                 let _dir_for_enter = path.clone();
@@ -1240,13 +1242,11 @@ impl CubeDeck {
                             .cursor_pointer()
                             .hover(|s| s.bg(paper3()))
                             .child("abrir")
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 if is_dir {
                                     this.enter_rel(&name_owned, cx);
                                 } else {
-                                    open_with_os(&path_open, false);
-                                    this.state.toast_ok(format!("Abriendo {name_owned} con la aplicación del sistema…"));
-                                    cx.notify();
+                                    this.open_file_in_editor(id, path_open_btn.clone(), window, cx);
                                 }
                             })),
                     )
@@ -1321,12 +1321,12 @@ impl CubeDeck {
                                 }
                             })),
                     )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         if is_dir {
                             this.enter_rel(&name_c, cx);
                         } else {
-                            open_with_os(&path_open_row, false);
-                            cx.notify();
+                            let _ = &name_edit;
+                            this.open_file_in_editor(id, path_open_row.clone(), window, cx);
                         }
                     }))
                     .into_any_element()
