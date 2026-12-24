@@ -787,7 +787,7 @@ impl CubeDeck {
                             .child(Local.timestamp_opt(ev.at, 0).single().map(|d| d.format("%H:%M").to_string()).unwrap_or_default()),
                     )
                     .child(dot(color))
-                    .child(div().flex_1().text_size(fs(9.)).text_color(ink_soft()).child(ev.message.clone()))
+                    .child(div().flex_1().min_w(px(0.)).truncate().text_size(fs(9.)).text_color(ink_soft()).child(ev.message.clone()))
                     .when_some(iid, |d, id| {
                         d.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.open_instance(id, InstSub::Actividad, window, cx);
@@ -817,6 +817,22 @@ impl CubeDeck {
                 d.child(div().text_size(fs(9.)).text_color(mute()).child("Sin actividad todavía."))
             })
             .children(event_rows)
+            .child(
+                div()
+                    .id("rail-open-logs")
+                    .mt(px(2.))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_size(fs(9.))
+                    .text_color(navy())
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(ink()))
+                    .child("☰ Ver registro de logs →")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_tab(Tab::Logs, window, cx);
+                    })),
+            )
             .child(div().flex_1())
             .child(
                 div()
