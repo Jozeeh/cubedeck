@@ -1617,10 +1617,53 @@ impl CubeDeck {
                     .get(&id)
                     .map(|r| format!(" · {} s", r.started.elapsed().as_secs()))
                     .unwrap_or_default();
-                (
-                    format!("INSTANCIA {state_label}{uptime}"),
-                    format!("RAM {mem} MB · UTF-8 · CUBEDECK v{APP_VERSION}"),
-                )
+                let (left, right) = match self.inst_sub {
+                    InstSub::Arranque => (
+                        "ARRANQUE · JAVA, JAR Y VARIABLES".to_string(),
+                        "LOS CAMBIOS PIDEN REINICIO".to_string(),
+                    ),
+                    InstSub::Red => {
+                        let proxy = inst.and_then(|i| {
+                            self.state.board.instances.iter().find(|o| {
+                                o.id != i.id
+                                    && (o.jar.to_ascii_lowercase().starts_with("velocity-")
+                                        || o.name.to_ascii_lowercase().contains("velocity"))
+                                    && (i.project.is_none() || o.project == i.project)
+                            })
+                        });
+                        (
+                            "RED LOCAL · SIN ABRIR EL ROUTER".to_string(),
+                            match proxy {
+                                Some(p) => format!("PROXY DEL PROYECTO EN :{}", p.port),
+                                None => "SIN PROXY · CONEXIÓN DIRECTA".to_string(),
+                            },
+                        )
+                    }
+                    InstSub::Programaciones => {
+                        let mut active = 0usize;
+                        let mut paused = 0usize;
+                        for s in self.state.schedules.iter().filter(|s| s.instance_id == id) {
+                            if s.enabled {
+                                active += 1;
+                            } else {
+                                paused += 1;
+                            }
+                        }
+                        (
+                            format!("TAREAS · {active} ACTIVAS · {paused} PAUSADAS"),
+                            "CORREN AUNQUE LA APP ESTÉ CERRADA".to_string(),
+                        )
+                    }
+                    InstSub::Backups => (
+                        format!("BACKUPS · RETENCIÓN {} COPIAS", self.state.prefs.backup_retention),
+                        "COPIA AUTOMÁTICA ANTES DE DESPLIEGUE".to_string(),
+                    ),
+                    _ => (
+                        format!("INSTANCIA {state_label}{uptime}"),
+                        format!("RAM {mem} MB · UTF-8 · CUBEDECK v{APP_VERSION}"),
+                    ),
+                };
+                (left, right)
             }
             Tab::Editor => {
                 let fmt = self
