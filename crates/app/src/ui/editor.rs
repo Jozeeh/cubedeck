@@ -484,12 +484,24 @@ impl CubeDeck {
             );
 
         // Cuerpo del editor
+        let editor_buf = self.inputs.get(&Field::Editor).cloned().unwrap_or_default();
+        let cursor_line = {
+            let mut c = editor_buf.cursor.min(text.len());
+            while c > 0 && !text.is_char_boundary(c) {
+                c -= 1;
+            }
+            text[..c].matches('\n').count()
+        };
+        let caret_visible = self.focus_field == Some(Field::Editor) && self.caret_on;
         let line_els: Vec<Div> = lines
             .iter()
             .enumerate()
             .map(|(i, line)| {
                 let mut el = Self::editor_line(line, error_line, i + 1);
                 el = el.text_size(fs(font_size));
+                if i == cursor_line && caret_visible {
+                    el = el.child(caret_bar(ink()));
+                }
                 el
             })
             .collect();

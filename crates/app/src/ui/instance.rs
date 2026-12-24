@@ -764,10 +764,38 @@ impl CubeDeck {
 
     fn console_input_box(&self, field: Field, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.focus_field(&field);
-        let value = self.text(&field);
+        let buf = self.inputs.get(&field).cloned().unwrap_or_default();
+        let value = buf.text;
         let empty = value.is_empty();
+        let caret_visible = focused && self.caret_on;
         let is_secondary = field == Field::ConsoleInput2;
         let focus_field = field.clone();
+        let mut content = div()
+            .flex()
+            .items_center()
+            .flex_1()
+            .min_w(px(0.))
+            .overflow_hidden()
+            .whitespace_nowrap();
+        if empty {
+            if caret_visible {
+                content = content.child(caret_bar(console_ink()));
+            }
+            content = content.child(div().flex_none().text_color(console_dim()).child("escribe un comando…"));
+        } else if focused {
+            let (before, after) = caret_split(&value, buf.cursor);
+            if !before.is_empty() {
+                content = content.child(div().flex_none().text_color(console_ink()).child(before));
+            }
+            if caret_visible {
+                content = content.child(caret_bar(console_ink()));
+            }
+            if !after.is_empty() {
+                content = content.child(div().flex_none().text_color(console_ink()).child(after));
+            }
+        } else {
+            content = content.child(div().flex_none().text_color(console_ink()).child(value));
+        }
         div()
             .id(if is_secondary { "inst-console-input-2" } else { "inst-console-input" })
             .flex()
@@ -783,10 +811,8 @@ impl CubeDeck {
             .border_color(if focused { gpui::rgb(0x4F7BA6) } else { console_rule() })
             .font_family(MONO)
             .text_size(fs(9.))
-            .text_color(if empty { console_dim() } else { console_ink() })
             .cursor_text()
-            .child(if empty { "escribe un comando…".to_string() } else { value })
-            .child(div().w(px(1.)).h(px(12.)).bg(if focused { console_ink() } else { rgba(0x00000000) }))
+            .child(content)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.focus_input(focus_field.clone(), window, cx);
             }))

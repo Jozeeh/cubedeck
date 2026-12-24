@@ -13,7 +13,7 @@ pub mod widgets;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
@@ -55,6 +55,26 @@ pub fn set_text_scale(scale: f32) {
 /// Píxeles de texto: escala de interfaz × tamaño de texto.
 pub fn fs(value: f32) -> gpui::Pixels {
     px(value * text_scale())
+}
+
+/// Divide el texto en (antes, después) del cursor en un límite de carácter.
+pub fn caret_split(text: &str, cursor: usize) -> (String, String) {
+    let mut idx = cursor.min(text.len());
+    while idx > 0 && !text.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    (text[..idx].to_string(), text[idx..].to_string())
+}
+
+/// Barra de cursor parpadeante que se dibuja en los campos editables.
+pub fn caret_bar(color: gpui::Rgba) -> gpui::Div {
+    div()
+        .flex_none()
+        .w(px(1.5))
+        .h(px(13.))
+        .mx(px(1.))
+        .rounded(px(0.5))
+        .bg(color)
 }
 
 use crate::ops::{self, Warning};
@@ -365,6 +385,8 @@ pub struct CubeDeck {
     pub console_scroll2: ScrollHandle,
     pub history_idx: Option<usize>,
     pub split_history_idx: Option<usize>,
+    pub caret_on: bool,
+    caret_tick: Instant,
     pub gate_error: Option<String>,
     pub launch_for: Option<i64>,
     pub launch_online_mode: bool,
@@ -460,6 +482,8 @@ impl CubeDeck {
             console_scroll2: ScrollHandle::new(),
             history_idx: None,
             split_history_idx: None,
+            caret_on: true,
+            caret_tick: Instant::now(),
             gate_error: None,
             launch_for: None,
             launch_online_mode: true,
@@ -472,7 +496,18 @@ impl CubeDeck {
     }
 
     fn tick(&mut self) -> bool {
-        let changed = self.state.poll();
+        let mut changed = self.state.poll();
+        // Parpadeo del cursor en el campo enfocado.
+        if self.focus_field.is_some() {
+            if self.caret_tick.elapsed() >= Duration::from_millis(530) {
+                self.caret_tick = Instant::now();
+                self.caret_on = !self.caret_on;
+                changed = true;
+            }
+        } else if !self.caret_on {
+            self.caret_on = true;
+            changed = true;
+        }
         if self.state.log.len() != self.last_log_len {
             self.last_log_len = self.state.log.len();
             if self.state.prefs.console_autoscroll {
@@ -503,7 +538,13 @@ impl CubeDeck {
     }
 
     fn focus_input(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_field.as_ref() != Some(&field) {
+            self.history_idx = None;
+            self.split_history_idx = None;
+        }
         self.focus_field = Some(field);
+        self.caret_on = true;
+        self.caret_tick = Instant::now();
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -1902,5 +1943,23 @@ mod tests {
         assert!((ui_scale() - crate::prefs::UI_SCALE_MAX).abs() < 0.001);
         set_ui_scale(1.0);
         assert_eq!(px(10.), gpui::px(10.));
+    }
+}
+
+#[cfg(test)]
+mod caret_tests {
+    use super::*;
+
+    #[test]
+    fn caret_split_respects_char_boundaries() {
+        assert_eq!(caret_split("hola", 0), ("".into(), "hola".into()));
+        assert_eq!(caret_split("hola", 2), ("ho".into(), "la".into()));
+        assert_eq!(caret_split("hola", 99), ("hola".into(), "".into()));
+        let text = "niño";
+        assert_eq!(caret_split(text, 3), ("ni".into(), "ño".into()));
+        let (before, after) = caret_split(text, 4);
+        assert_eq!(before, "niñ");
+        assert_eq!(after, "o");
+        assert_eq!(before.len() + after.len(), text.len());
     }
 }

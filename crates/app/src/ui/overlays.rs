@@ -21,15 +21,43 @@ impl CubeDeck {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let focused = self.focus_field(&field);
-        let value = self.text(&field);
+        let buf = self.inputs.get(&field).cloned().unwrap_or_default();
+        let value = buf.text;
         let empty = value.is_empty();
-        let shown: String = if empty {
-            placeholder.to_string()
-        } else if mono {
-            value.replace('\n', " ↵ ")
-        } else {
-            value.replace('\n', " ")
+        let caret_visible = focused && self.caret_on;
+        let collapse = |s: &str| -> String {
+            if mono {
+                s.replace('\n', " ↵ ")
+            } else {
+                s.replace('\n', " ")
+            }
         };
+        let mut content = div()
+            .flex()
+            .items_center()
+            .flex_1()
+            .min_w(px(0.))
+            .overflow_hidden()
+            .whitespace_nowrap();
+        if empty {
+            if caret_visible {
+                content = content.child(caret_bar(navy()));
+            }
+            content = content.child(div().flex_none().text_color(mute()).child(placeholder.to_string()));
+        } else if focused {
+            let (before, after) = caret_split(&value, buf.cursor);
+            if !before.is_empty() {
+                content = content.child(div().flex_none().text_color(ink()).child(collapse(&before)));
+            }
+            if caret_visible {
+                content = content.child(caret_bar(ink()));
+            }
+            if !after.is_empty() {
+                content = content.child(div().flex_none().text_color(ink()).child(collapse(&after)));
+            }
+        } else {
+            content = content.child(div().flex_none().text_color(ink()).child(collapse(&value)));
+        }
         let click_field = field.clone();
         let el = div()
             .id(SharedString::from(format!("input-{field:?}")))
@@ -41,13 +69,10 @@ impl CubeDeck {
             .bg(paper3())
             .border_1()
             .border_color(if focused { navy() } else { rule() })
-            .text_color(if empty { mute() } else { ink() })
             .text_size(fs(if mono { 10. } else { 10.5 }))
-            .whitespace_nowrap()
-            .overflow_hidden()
             .cursor_text()
             .when(focused, |d| d.bg(field_bg()))
-            .child(shown)
+            .child(content)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.focus_input(click_field.clone(), window, cx);
             }));
