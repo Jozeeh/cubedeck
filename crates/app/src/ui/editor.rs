@@ -286,10 +286,11 @@ impl CubeDeck {
         let text = self.text(&Field::Editor);
         let validation: Option<Result<usize, cfg::ConfigError>> = if self.state.prefs.editor_validate_live {
             Some(cfg::check_path(&path, &text))
-        } else if let Some(err) = self.editor.last_error.clone() {
-            Some(Err(cfg::ConfigError::new(None, err)))
         } else {
-            None
+            self.editor
+                .last_error
+                .clone()
+                .map(|err| Err(cfg::ConfigError::new(None, err)))
         };
         let error_line = validation
             .as_ref()
