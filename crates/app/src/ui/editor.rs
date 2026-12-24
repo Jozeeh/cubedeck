@@ -1161,7 +1161,7 @@ fn properties_rules(text: &str, out: &mut Vec<Diagnostic>) {
         if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
             continue;
         }
-        let sep = trimmed.find(|c| c == '=' || c == ':');
+        let sep = trimmed.find(['=', ':']);
         let Some(sep) = sep else {
             out.push(Diagnostic {
                 line: Some(line_no),

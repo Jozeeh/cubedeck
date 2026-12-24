@@ -47,7 +47,7 @@ pub struct DbView {
     pub limit: usize,
     pub structure: String,
     pub query: String,
-    pub query_result: Option<(Vec<String>, Vec<Vec<String>>)>,
+    pub query_result: Option<QueryRows>,
     pub error: Option<String>,
     pub file_size: u64,
     pub wal: bool,
@@ -204,8 +204,11 @@ pub fn load_table(
     Ok((columns, rows, total))
 }
 
+/// Cabeceras y filas devueltas por una consulta de solo lectura.
+pub type QueryRows = (Vec<String>, Vec<Vec<String>>);
+
 /// Ejecuta una consulta de solo lectura (SELECT, PRAGMA, WITH o EXPLAIN).
-pub fn run_query(conn: &Connection, sql: &str) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+pub fn run_query(conn: &Connection, sql: &str) -> Result<QueryRows, String> {
     let trimmed = sql.trim().trim_end_matches(';');
     if trimmed.is_empty() {
         return Err("Escribe una consulta SELECT.".to_string());
