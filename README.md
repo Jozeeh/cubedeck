@@ -50,7 +50,7 @@ El binario queda en `target/debug/cubedeck.exe`.
 Sin carpeta raíz configurada, CubeDeck muestra una puerta que bloquea el resto
 de la aplicación. Al elegirla se crea `<raiz>/cubedeck.db` y se recuerda en
 `%APPDATA%\CubeDeck\prefs.txt` (claves `root`, `java`, `deploy`,
-`console_autoscroll`, `editor_font_size`).
+`console_autoscroll`, `editor_font_size`, `ui_scale`).
 
 Dentro de la carpeta raíz viven:
 
@@ -82,10 +82,11 @@ Dentro de la carpeta raíz viven:
   escribe). Atajos Ctrl+S y Ctrl+V.
 - **Logs**: consolas y eventos mezclados, filtros por instancia, gravedad y
   texto, errores agrupados y exportación de sesión.
-- **Ajustes**: Almacenamiento, Java, Instancias, Plugins, Editor, Despliegue,
-  Consola y Actualizaciones. Persisten en SQLite y `prefs.txt`; la detección de
-  Java sondea PATH, JAVA_HOME y Temurin/GraalVM/Oracle/Microsoft/Zulu… en
-  Program Files.
+- **Ajustes**: Almacenamiento (incluye la escala de la interfaz, 80–160 %,
+  con preajustes y botones −/＋), Java, Instancias, Plugins, Editor,
+  Despliegue, Consola y Actualizaciones. Persisten en SQLite y `prefs.txt`; la
+  detección de Java sondea PATH, JAVA_HOME y Temurin/GraalVM/Oracle/Microsoft/
+  Zulu… en Program Files.
 - **Despliegue y cierre**: copia una instancia a los destinos configurados y
   registra el evento; avisos de preflight antes de arrancar (EULA, jar, puerto,
   Java); estado `Crashed` con log de caída si el proceso muere sin pedirlo;
