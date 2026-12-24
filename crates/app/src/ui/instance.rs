@@ -918,7 +918,53 @@ impl CubeDeck {
                             .items_center()
                             .gap_2()
                             .when_some(header_extra, |d, extra| d.child(extra))
+                            .child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(fs(8.))
+                                    .text_color(console_dim())
+                                    .child(format!(
+                                        "{} envíos",
+                                        self.state
+                                            .console_history
+                                            .get(&id)
+                                            .map(|v| v.len())
+                                            .unwrap_or(0)
+                                    )),
+                            )
                             .child(div().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child(format!("{} líneas", lines.len())))
+                            .child(
+                                div()
+                                    .id(if is_secondary { "inst-console-more-2" } else { "inst-console-more" })
+                                    .px(px(6.))
+                                    .py(px(2.))
+                                    .rounded(px(3.))
+                                    .font_family(MONO)
+                                    .text_size(fs(9.))
+                                    .text_color(console_info())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(console_rule()))
+                                    .child("⋯")
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                        let mut recent: Vec<String> = this
+                                            .state
+                                            .log
+                                            .iter()
+                                            .filter(|l| l.instance_id == Some(id))
+                                            .rev()
+                                            .take(200)
+                                            .map(|l| format!("{} {} {}", l.stamp, l.level.label(), l.message))
+                                            .collect();
+                                        recent.reverse();
+                                        if recent.is_empty() {
+                                            this.state.toast_ok("No hay líneas que copiar.");
+                                        } else {
+                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(recent.join("\n")));
+                                            this.state.toast_ok("Últimas líneas de la consola copiadas al portapapeles.");
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
                             .child(
                                 div()
                                     .id(if is_secondary { "inst-console-clear-2" } else { "inst-console-clear" })
