@@ -1009,6 +1009,109 @@ fn is_quoted_int(raw: &str) -> Option<i64> {
     inner.parse::<i64>().ok()
 }
 
+/// Rango esperado (mínimo, máximo, etiqueta) para claves numéricas conocidas.
+fn numeric_spec(key: &str) -> Option<(i64, i64, &'static str)> {
+    match key {
+        "server-port" | "port" | "query-port" | "rcon-port" | "query_port" | "rcon_port" => {
+            Some((1, 65535, "puerto"))
+        }
+        "max-players" | "max_players" => Some((1, 10_000, "jugadores")),
+        "view-distance" | "view_distance" | "simulation-distance" | "simulation_distance" => {
+            Some((2, 32, "distancia"))
+        }
+        "memory" | "memory_mb" | "max-memory" | "max_memory" => Some((256, 1_048_576, "MB")),
+        "keep" | "retention" => Some((0, 10_000, "copias")),
+        "claims" | "max-claims" | "max_claims" => Some((0, 10_000, "claims")),
+        _ => None,
+    }
+}
+
+fn bool_key(key: &str) -> bool {
+    matches!(
+        key,
+        "online-mode"
+            | "online_mode"
+            | "nogui"
+            | "enabled"
+            | "pvp"
+            | "allow-nether"
+            | "allow_nether"
+            | "hardcore"
+            | "white-list"
+            | "white_list"
+            | "announce"
+    )
+}
+
+fn duration_key(key: &str) -> bool {
+    key.ends_with("interval")
+        || key.ends_with("cooldown")
+        || key.ends_with("timeout")
+        || key.ends_with("duration")
+}
+
+fn duration_ok(value: &str) -> bool {
+    let v = value.trim();
+    let digits = v.chars().take_while(|c| c.is_ascii_digit()).count();
+    if digits == 0 {
+        return false;
+    }
+    let suffix = v[digits..].to_ascii_lowercase();
+    matches!(suffix.as_str(), "" | "s" | "m" | "h" | "d" | "ms" | "min" | "sec" | "seg")
+}
+
+/// Reglas semánticas por tipo y rango para claves conocidas de servidores
+/// (puerto, max-players, view-distance, booleanos, duraciones). No bloquean el
+/// guardado: son avisos para detectar valores que el servidor rechazará.
+fn semantic_checks(line_no: usize, key: &str, last_seg: &str, unquoted: &str, out: &mut Vec<Diagnostic>) {
+    if let Some((min, max, label)) = numeric_spec(last_seg) {
+        if let Ok(n) = unquoted.trim().parse::<i64>() {
+            if n < min || n > max {
+                out.push(Diagnostic {
+                    line: Some(line_no),
+                    severity: DiagSeverity::Warn,
+                    title: format!("línea {line_no} · «{key}» fuera de rango"),
+                    detail: format!("{n} no es un {label} válido: debe estar entre {min} y {max}."),
+                    inline: Some("← fuera de rango".into()),
+                });
+            }
+        } else if !unquoted.is_empty() {
+            out.push(Diagnostic {
+                line: Some(line_no),
+                severity: DiagSeverity::Warn,
+                title: format!("línea {line_no} · «{key}» debe ser un número"),
+                detail: format!(
+                    "«{unquoted}» no es un entero; se espera un número entre {min} y {max} ({label})."
+                ),
+                inline: Some("← se espera un número".into()),
+            });
+        }
+    }
+    if bool_key(last_seg) {
+        let v = unquoted.trim().to_ascii_lowercase();
+        if !matches!(v.as_str(), "true" | "false" | "yes" | "no" | "on" | "off") {
+            out.push(Diagnostic {
+                line: Some(line_no),
+                severity: DiagSeverity::Warn,
+                title: format!("línea {line_no} · «{key}» debe ser true o false"),
+                detail: format!("«{unquoted}» no es un booleano; usa true o false."),
+                inline: Some("← se espera true o false".into()),
+            });
+        }
+    }
+    if duration_key(last_seg) && !duration_ok(unquoted) {
+        out.push(Diagnostic {
+            line: Some(line_no),
+            severity: DiagSeverity::Warn,
+            title: format!("línea {line_no} · duración inválida en «{key}»"),
+            detail: format!(
+                "«{unquoted}» no parece una duración; usa un número con sufijo s, m, h o d (por ejemplo 90s o 6h)."
+            ),
+            inline: Some("← duración inválida".into()),
+        });
+    }
+}
+
 fn yaml_rules(text: &str, out: &mut Vec<Diagnostic>) {
     let mut levels: Vec<usize> = Vec::new();
     let mut seen: std::collections::HashMap<(usize, String), usize> = std::collections::HashMap::new();
@@ -1132,6 +1235,7 @@ fn yaml_rules(text: &str, out: &mut Vec<Diagnostic>) {
             .and_then(|v| v.strip_suffix('"'))
             .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
             .unwrap_or(value);
+        semantic_checks(line_no, key, last_seg, unquoted, out);
         if looks_like_path
             && !unquoted.is_empty()
             && !unquoted.starts_with('/')
@@ -1192,6 +1296,10 @@ fn properties_rules(text: &str, out: &mut Vec<Diagnostic>) {
                 inline: Some("← clave duplicada".into()),
             });
         }
+        let value = trimmed[sep + 1..].trim();
+        let lower = key.to_ascii_lowercase();
+        let last_seg = lower.rsplit('.').next().unwrap_or(&lower);
+        semantic_checks(line_no, key, last_seg, value, out);
     }
 }
 
@@ -1478,5 +1586,50 @@ mod diagnostic_tests {
         assert!(diags.iter().any(|d| d.line == Some(2) && d.title.contains("sin «clave=valor»")));
         assert!(diags.iter().any(|d| d.line == Some(3) && d.title.contains("duplicada")));
         assert_eq!(diagnostic_counts(&diags), (0, 2));
+    }
+}
+
+#[cfg(test)]
+mod semantic_tests {
+    use super::*;
+
+    #[test]
+    fn yaml_semantic_rules_flag_port_range_type_bool_and_duration() {
+        let text = "server-port: 70000\nmax-players: muchos\nview-distance: 10\nonline-mode: quizá\nbackup:\n  interval: 6x\n  keep: 12\nquery:\n  port: 25565\n";
+        let ok: Result<usize, cfg::ConfigError> = Ok(9);
+        let diags = diagnostics(cfg::Format::Yaml, text, Some(&ok));
+        let at = |line: usize| diags.iter().filter(|d| d.line == Some(line)).collect::<Vec<_>>();
+        assert!(at(1).iter().any(|d| d.title.contains("fuera de rango") && d.detail.contains("1 y 65535")));
+        assert!(at(2).iter().any(|d| d.title.contains("debe ser un número")));
+        assert!(at(3).is_empty());
+        assert!(at(4).iter().any(|d| d.title.contains("true o false")));
+        assert!(at(6).iter().any(|d| d.title.contains("duración inválida")));
+        assert!(at(7).is_empty());
+        assert!(at(9).is_empty());
+        assert_eq!(diagnostic_counts(&diags), (0, 4));
+    }
+
+    #[test]
+    fn properties_semantic_rules_flag_ranges_and_bools() {
+        let text = "server-port=0\nmax-players=20\nonline-mode=quizá\nview-distance=64\n";
+        let ok: Result<usize, cfg::ConfigError> = Ok(4);
+        let diags = diagnostics(cfg::Format::Properties, text, Some(&ok));
+        assert!(diags.iter().any(|d| d.line == Some(1) && d.title.contains("fuera de rango")));
+        assert!(!diags.iter().any(|d| d.line == Some(2)));
+        assert!(diags.iter().any(|d| d.line == Some(3) && d.title.contains("true o false")));
+        assert!(diags.iter().any(|d| d.line == Some(4) && d.title.contains("fuera de rango")));
+        assert_eq!(diagnostic_counts(&diags), (0, 3));
+    }
+
+    #[test]
+    fn duration_parser_accepts_common_suffixes() {
+        assert!(duration_ok("90s"));
+        assert!(duration_ok("6h"));
+        assert!(duration_ok("12d"));
+        assert!(duration_ok("30m"));
+        assert!(duration_ok("250ms"));
+        assert!(!duration_ok("6x"));
+        assert!(!duration_ok("seis horas"));
+        assert!(!duration_ok(""));
     }
 }
