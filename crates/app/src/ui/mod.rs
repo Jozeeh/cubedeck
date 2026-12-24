@@ -335,6 +335,7 @@ pub struct CubeDeck {
     pub schedule_error: Option<String>,
     pub console_scroll: ScrollHandle,
     pub gate_error: Option<String>,
+    restore_size: Option<(f32, f32)>,
     close_hook: bool,
     allow_close: bool,
     last_log_len: usize,
@@ -411,6 +412,7 @@ impl CubeDeck {
             schedule_error: None,
             console_scroll: ScrollHandle::new(),
             gate_error: None,
+            restore_size: None,
             close_hook: false,
             allow_close: false,
             last_log_len: 0,
@@ -976,6 +978,33 @@ impl CubeDeck {
     }
 
     // -----------------------------------------------------------------
+    // Ventana
+    // -----------------------------------------------------------------
+
+    /// Alterna entre maximizada y tamaño de ventana normal.
+    ///
+    /// `Window::zoom_window` en Windows sólo maximiza, así que al volver a
+    /// pulsar se restaura con Win32 y se devuelve el tamaño previo.
+    fn toggle_maximize(&mut self, window: &mut Window) {
+        if window.is_fullscreen() {
+            window.toggle_fullscreen();
+            return;
+        }
+        if window.is_maximized() {
+            restore_window(window);
+            let (w, h) = self.restore_size.unwrap_or((1440.0, 900.0));
+            window.resize(size(gpui::px(w), gpui::px(h)));
+        } else {
+            let bounds = window.bounds();
+            self.restore_size = Some((
+                bounds.size.width.as_f32(),
+                bounds.size.height.as_f32(),
+            ));
+            window.zoom_window();
+        }
+    }
+
+    // -----------------------------------------------------------------
     // Cierre de ventana
     // -----------------------------------------------------------------
 
@@ -1113,6 +1142,7 @@ impl CubeDeck {
 
     pub fn view_title_bar(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let crumb = self.crumb();
+        let maximized = _window.is_maximized() || _window.is_fullscreen();
         let search = div()
             .id("search-box")
             .flex()
@@ -1186,10 +1216,9 @@ impl CubeDeck {
                     .rounded(px(3.))
                     .cursor_pointer()
                     .hover(|s| s.bg(paper()))
-                    .child(glyph("□", mute(), 11.))
+                    .child(glyph(if maximized { "❐" } else { "□" }, mute(), 11.))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, _| {
-                        let _ = this;
-                        window.zoom_window();
+                        this.toggle_maximize(window);
                     })),
             )
             .child(
@@ -1685,6 +1714,26 @@ impl Render for CubeDeck {
             .children(overlays)
     }
 }
+
+/// Devuelve una ventana maximizada a su estado normal en Windows.
+#[cfg(windows)]
+fn restore_window(window: &Window) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    if let Ok(handle) = HasWindowHandle::window_handle(window) {
+        if let RawWindowHandle::Win32(win32) = handle.as_raw() {
+            let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                    hwnd,
+                    windows_sys::Win32::UI::WindowsAndMessaging::SW_RESTORE,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn restore_window(_window: &Window) {}
 
 pub fn default_root_suggestion() -> String {
     let base = std::env::var("USERPROFILE")
