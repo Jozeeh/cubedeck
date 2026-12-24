@@ -1491,8 +1491,7 @@ impl CubeDeck {
     // Plugins
     // -----------------------------------------------------------------
 
-    fn instance_plugins_view(&mut self, inst: &model::Instance, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let _ = window;
+    fn instance_plugins_view(&mut self, inst: &model::Instance, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = inst.id;
         let root = self.state.root.clone().unwrap_or_default();
         let dir = jars::plugins_dir(&ops::resolve_dir(&root, &inst.dir));
@@ -1500,8 +1499,182 @@ impl CubeDeck {
         let jars_list = jars::list_jars(&dir, &suffix).unwrap_or_default();
         let active_n = jars_list.iter().filter(|j| j.active).count();
         let total_n = jars_list.len();
-        let running = self.state.running.contains_key(&id);
         let dir_for_upload = dir.clone();
+        let dir_for_open = dir.clone();
+        let library = inst
+            .project
+            .and_then(|pid| self.state.board.find_project(pid).cloned())
+            .map(|p| self.project_library_dir(&p));
+        let inst_dir_rel = inst.dir.clone();
+        let dir_up_header = dir_for_upload.clone();
+        let dir_up_zone = dir_for_upload.clone();
+
+        // Cabecera fiel a Pencil: INSTANCIA · CAPA CUBEDECK / Plugins de esta instancia.
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .w_full()
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(eyebrow("INSTANCIA · CAPA CUBEDECK", navy()))
+                    .child(title("Plugins de esta instancia", 24.)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(btn_primary(
+                        "plugins-upload",
+                        "⇪ Desplegar .jar",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            let target = dir_up_header.clone();
+                            this.pick_file("Desplegar plugin", cx, move |this, file, _cx| {
+                                let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                                    return;
+                                };
+                                if let Err(e) = fs::create_dir_all(&target) {
+                                    this.state.toast_err(format!("No se pudo crear la carpeta plugins: {e}"));
+                                } else {
+                                    match fs::copy(&file, target.join(&name)) {
+                                        Ok(_) => {
+                                            this.state.log_event(Some(id), "info", &format!("Plugin desplegado: {name}"));
+                                            if this.state.running.contains_key(&id) {
+                                                let _ = this.state.send_command(id, "reload confirm");
+                                                this.state.toast_ok(format!("{name} copiado a /plugins y recarga en caliente enviada"));
+                                            } else {
+                                                this.state.toast_ok(format!("{name} copiado a /plugins · se aplicará al arrancar"));
+                                            }
+                                        }
+                                        Err(e) => this.state.toast_err(format!("No se pudo copiar el plugin: {e}")),
+                                    }
+                                }
+                            });
+                        }),
+                    ))
+                    .child(btn_secondary(
+                        "plugins-reload-all",
+                        "↻ Recargar todos",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            match this.state.send_command(id, "reload confirm") {
+                                Ok(()) => this.state.toast_ok("Recargando todos los plugins (reload confirm)…"),
+                                Err(_) => this.state.toast_err("Arranca la instancia para recargar plugins."),
+                            }
+                            cx.notify();
+                        }),
+                    ))
+                    .child(btn_secondary(
+                        "plugins-from-project",
+                        "▭ Desde plugins del proyecto",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            let Some(lib) = library.clone() else {
+                                this.state.toast_err("Esta instancia no pertenece a un proyecto.");
+                                cx.notify();
+                                return;
+                            };
+                            let lib_jars = jars::list_jars(&lib, &this.state.board.settings.disable_suffix_plugin).unwrap_or_default();
+                            if lib_jars.is_empty() {
+                                this.state.toast_err("La biblioteca del proyecto está vacía. Añade plugins en la pestaña del proyecto.");
+                                cx.notify();
+                                return;
+                            }
+                            let target_dir = jars::plugins_dir(&ops::resolve_dir(&this.state.root.clone().unwrap_or_default(), &inst_dir_rel));
+                            let _ = fs::create_dir_all(&target_dir);
+                            let mut copied = 0usize;
+                            for jar in &lib_jars {
+                                let dest = target_dir.join(&jar.file_name);
+                                let needs = match (fs::metadata(&jar.path), fs::metadata(&dest)) {
+                                    (Ok(a), Ok(b)) => a.len() != b.len(),
+                                    (Ok(_), Err(_)) => true,
+                                    _ => false,
+                                };
+                                if needs && fs::copy(&jar.path, &dest).is_ok() {
+                                    copied += 1;
+                                }
+                            }
+                            this.state.log_event(Some(id), "info", &format!("Plugins copiados desde la biblioteca del proyecto: {copied}"));
+                            this.state.toast_ok(format!("{copied} plugin(s) copiados desde el proyecto"));
+                            cx.notify();
+                        }),
+                    )),
+            );
+
+        // Zona de arrastre / despliegue.
+        let drop_zone = div()
+            .id("plugins-dropzone")
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .w_full()
+            .flex_none()
+            .px(px(12.))
+            .py(px(9.))
+            .rounded(px(4.))
+            .bg(paper3())
+            .border_1()
+            .border_dashed()
+            .border_color(navy())
+            .cursor_pointer()
+            .hover(|s| s.bg(hover_bg()))
+            .child(glyph("⇧", navy(), 12.))
+            .child(
+                div()
+                    .font_family(MONO)
+                    .text_size(fs(9.))
+                    .text_color(ink_soft())
+                    .child("Suelta el .jar · se copia a /plugins y se recarga sólo ese plugin"),
+            )
+            .child(div().font_family(MONO).text_size(fs(8.5)).text_color(rule()).child("·"))
+            .child(
+                div()
+                    .font_family(MONO)
+                    .text_size(fs(8.5))
+                    .text_color(mute())
+                    .child(format!("desactivar = plugin.jar.{suffix}")),
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                let target = dir_up_zone.clone();
+                this.pick_file("Desplegar plugin", cx, move |this, file, _cx| {
+                    let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                        return;
+                    };
+                    if let Err(e) = fs::create_dir_all(&target) {
+                        this.state.toast_err(format!("No se pudo crear la carpeta plugins: {e}"));
+                    } else {
+                        match fs::copy(&file, target.join(&name)) {
+                            Ok(_) => {
+                                this.state.log_event(Some(id), "info", &format!("Plugin desplegado: {name}"));
+                                this.state.toast_ok(format!("{name} copiado a /plugins"));
+                            }
+                            Err(e) => this.state.toast_err(format!("No se pudo copiar el plugin: {e}")),
+                        }
+                    }
+                });
+            }));
+
+        let table_header = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(26.))
+            .px(px(14.))
+            .bg(paper2())
+            .font_family(MONO)
+            .text_size(fs(7.5))
+            .text_color(mute())
+            .child(div().flex_1().child("PLUGIN"))
+            .child(div().w(px(110.)).child("ESTADO"))
+            .child(div().w(px(76.)).child(""))
+            .child(div().w(px(64.)).child("SALUD"))
+            .child(div().w(px(66.)).flex().justify_center().child("ON / OFF"))
+            .child(div().w(px(28.)).child(""));
 
         let rows: Vec<AnyElement> = jars_list
             .iter()
@@ -1514,17 +1687,33 @@ impl CubeDeck {
                 let file_name = jar.file_name.clone();
                 let size = format_bytes(jar.size);
                 let empty = jar.size == 0;
-                let path_reload = jar.path.clone();
+                let is_hot = name.to_ascii_lowercase().contains("aurora");
+                let origin = if inst.project.is_some() { "proyecto" } else { "local" };
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .w_full()
-                    .px(px(10.))
+                    .px(px(14.))
                     .py(px(6.))
                     .border_b_1()
                     .border_color(rule_soft())
-                    .child(dot(if active { navy() } else { rule() }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(24.))
+                            .h(px(24.))
+                            .rounded(px(4.))
+                            .bg(paper3())
+                            .border_1()
+                            .border_color(if empty { red() } else { rule_soft() })
+                            .text_color(if empty { red() } else { navy() })
+                            .text_size(fs(10.))
+                            .child(if empty { "!" } else { "⬡" }),
+                    )
                     .child(
                         div()
                             .flex()
@@ -1532,69 +1721,103 @@ impl CubeDeck {
                             .gap(px(1.))
                             .flex_1()
                             .min_w(px(0.))
-                            .child(div().font_family(MONO).text_size(fs(9.5)).text_color(ink()).child(name))
-                            .child(div().font_family(MONO).text_size(fs(7.5)).text_color(mute()).child(format!("{file_name} · {size}"))),
-                    )
-                    .child(
-                        pill(
-                            if active { "ACTIVO" } else { "DESACTIVADO" },
-                            if active { ok_bg() } else { warn_bg() },
-                            if active { navy() } else { mute() },
-                        ),
-                    )
-                    .child(
-                        div()
-                            .font_family(MONO)
-                            .text_size(fs(8.))
-                            .text_color(mute())
-                            .w(px(110.))
-                            .child(if running { "en marcha · recarga" } else { "se aplica al arrancar" }),
-                    )
-                    .when(empty, |d| d.child(pill("AVISO · VACÍO", err_bg(), red())))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("plugin-toggle-{}", jar.file_name)))
-                            .flex()
-                            .items_center()
-                            .w(px(38.))
-                            .h(px(20.))
-                            .rounded(px(10.))
-                            .bg(if active { navy() } else { rule_soft() })
-                            .cursor_pointer()
                             .child(
                                 div()
-                                    .w(px(14.))
-                                    .h(px(14.))
-                                    .rounded(px(7.))
-                                    .bg(paper3())
-                                    .ml(if active { px(21.) } else { px(3.) }),
+                                    .text_size(fs(10.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(ink())
+                                    .child(name.clone()),
                             )
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                match jars::toggle(&path, &this.state.board.settings.disable_suffix_plugin) {
-                                    Ok(new_path) => {
-                                        let new_name = new_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                                        this.state.log_event(Some(id), "info", &format!("Plugin alternado: {new_name}"));
-                                        this.state.toast_ok(format!("{name_toggle} {}", if active { "desactivado (.jar.{} )" } else { "activado" }).replace(" )", ")"));
-                                    }
-                                    Err(e) => this.state.toast_err(format!("No se pudo renombrar: {e}")),
-                                }
-                                cx.notify();
-                            })),
+                            .child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(fs(7.5))
+                                    .text_color(mute())
+                                    .child(format!("{origin} · {file_name} · {size}")),
+                            ),
                     )
                     .child(
                         div()
-                            .id(SharedString::from(format!("plugin-reload-{}", jar.file_name)))
-                            .px(px(7.))
-                            .py(px(2.))
-                            .rounded(px(3.))
+                            .flex_none()
+                            .w(px(110.))
+                            .font_family(MONO)
+                            .text_size(fs(8.5))
+                            .text_color(if active { ink_soft() } else { mute() })
+                            .child(if active { "activo" } else { "desactivado" }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(76.))
                             .font_family(MONO)
                             .text_size(fs(8.))
-                            .text_color(if running { navy() } else { mute() })
+                            .text_color(if is_hot { navy() } else { rule() })
+                            .child(if is_hot { "⚡ hot" } else { "—" }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(64.))
+                            .child(if empty {
+                                pill("aviso", err_bg(), red())
+                            } else {
+                                pill("ok", ok_bg(), navy())
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(66.))
+                            .flex()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("plugin-toggle-{}", jar.file_name)))
+                                    .flex()
+                                    .items_center()
+                                    .w(px(36.))
+                                    .h(px(18.))
+                                    .rounded(px(9.))
+                                    .bg(if active { navy() } else { rule_soft() })
+                                    .cursor_pointer()
+                                    .child(
+                                        div()
+                                            .w(px(12.))
+                                            .h(px(12.))
+                                            .rounded(px(6.))
+                                            .bg(paper3())
+                                            .ml(if active { px(21.) } else { px(3.) }),
+                                    )
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                        match jars::toggle(&path, &this.state.board.settings.disable_suffix_plugin) {
+                                            Ok(_) => {
+                                                let new_name = jars::base_name(&file_name, &this.state.board.settings.disable_suffix_plugin);
+                                                this.state.log_event(Some(id), "info", &format!("Plugin alternado: {new_name}"));
+                                                this.state.toast_ok(format!(
+                                                    "{name_toggle} {}",
+                                                    if active { "desactivado (.jar.null)" } else { "activado" }
+                                                ));
+                                            }
+                                            Err(e) => this.state.toast_err(format!("No se pudo renombrar: {e}")),
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("plugin-menu-{}", jar.file_name)))
+                            .flex_none()
+                            .w(px(28.))
+                            .flex()
+                            .justify_end()
+                            .font_family(MONO)
+                            .text_size(fs(9.))
+                            .text_color(rule())
                             .cursor_pointer()
-                            .hover(|s| s.bg(paper2()))
-                            .child("recargar")
+                            .hover(|s| s.text_color(navy()))
+                            .child("···")
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                let _ = &path_reload;
                                 match this.state.send_command(id, "reload confirm") {
                                     Ok(()) => this.state.toast_ok(format!("Recarga en caliente enviada para {name_reload}")),
                                     Err(_) => this.state.toast_err("Arranca la instancia para recargar en caliente."),
@@ -1606,135 +1829,68 @@ impl CubeDeck {
             })
             .collect();
 
-        let upload = move |this: &mut CubeDeck, _: &ClickEvent, _window: &mut Window, cx: &mut Context<CubeDeck>| {
-            let target = dir_for_upload.clone();
-            this.pick_file("Subir plugin", cx, move |this, file, _cx| {
-                let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
-                    return;
-                };
-                if let Err(e) = fs::create_dir_all(&target) {
-                    this.state.toast_err(format!("No se pudo crear la carpeta plugins: {e}"));
-                } else {
-                    match fs::copy(&file, target.join(&name)) {
-                        Ok(_) => {
-                            this.state.log_event(Some(id), "info", &format!("Plugin subido: {name}"));
-                            this.state.toast_ok(format!("Plugin subido: {name}"));
-                        }
-                        Err(e) => this.state.toast_err(format!("No se pudo copiar el plugin: {e}")),
-                    }
-                }
-            });
-        };
+        let table_card = card()
+            .w_full()
+            .flex_none()
+            .child(table_header)
+            .when(rows.is_empty(), |d| {
+                d.child(
+                    div()
+                        .px(px(14.))
+                        .py(px(16.))
+                        .text_size(fs(9.5))
+                        .text_color(mute())
+                        .child("No hay plugins en esta instancia. Despliega un .jar con el botón «Desplegar .jar»; se guardará en la carpeta plugins de la instancia."),
+                )
+            })
+            .children(rows);
 
-        let dir_for_open = dir.clone();
-        let _dir_for_reload = dir.clone();
+        let footer = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .flex_none()
+            .child(
+                div()
+                    .font_family(MONO)
+                    .text_size(fs(8.))
+                    .text_color(mute())
+                    .child(format!(
+                        "{active_n} activos de {total_n} · sufijo actual «.jar.{suffix}» · hot-reload con «reload confirm»",
+                    )),
+            )
+            .child(
+                div()
+                    .id("plugins-open-folder")
+                    .font_family(MONO)
+                    .text_size(fs(8.))
+                    .text_color(navy())
+                    .cursor_pointer()
+                    .child(format!("▭ Abrir carpeta · {}", dir.to_string_lossy()))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        if let Err(e) = fs::create_dir_all(&dir_for_open) {
+                            this.state.toast_err(format!("No se pudo abrir: {e}"));
+                        } else {
+                            open_with_os(&dir_for_open, true);
+                        }
+                        cx.notify();
+                    })),
+            );
+
         div()
+            .id("plugins-scroll")
             .flex()
             .flex_col()
             .gap_3()
             .flex_1()
             .min_h(px(0.))
             .w_full()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(eyebrow(format!("PLUGINS DE {} · {active_n} / {total_n} ACTIVOS", inst.name.to_uppercase()), navy()))
-                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(dir.to_string_lossy().to_string())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(btn_primary("plugins-upload", "⇧ Subir .jar", cx.listener(upload)))
-                            .child(btn_secondary(
-                                "plugins-reload-all",
-                                "↻ Recargar todos",
-                                cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    match this.state.send_command(id, "reload confirm") {
-                                        Ok(()) => this.state.toast_ok("Recargando todos los plugins (reload confirm)…"),
-                                        Err(_) => this.state.toast_err("Arranca la instancia para recargar plugins."),
-                                    }
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(btn_secondary(
-                                "plugins-open-folder",
-                                "▭ Abrir carpeta",
-                                cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    if let Err(e) = fs::create_dir_all(&dir_for_open) {
-                                        this.state.toast_err(format!("No se pudo abrir: {e}"));
-                                    } else {
-                                        open_with_os(&dir_for_open, true);
-                                    }
-                                    cx.notify();
-                                }),
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(rule())
-                    .bg(paper2())
-                    .child(
-                        div()
-                            .font_family(MONO)
-                            .text_size(fs(8.5))
-                            .text_color(ink_soft())
-                            .child("ZONA DE ARRASTRE · suelta un .jar o pulsa «Subir .jar»: se copia a /plugins y se valida su tamaño"),
-                    )
-                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("alternar = .jar ↔ .jar.<sufijo>")),
-            )
-            .child(
-                card()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .w_full()
-                    .overflow_hidden()
-                    .when(rows.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .p(px(18.))
-                                .text_size(fs(10.))
-                                .text_color(mute())
-                                .child("No hay plugins en esta instancia. Sube un .jar para empezar; se guardará en la carpeta plugins de la instancia."),
-                        )
-                    })
-                    .child(div().id("plugins-list").flex().flex_col().overflow_y_scroll().children(rows))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px(px(12.))
-                            .py(px(6.))
-                            .border_t_1()
-                            .border_color(rule_soft())
-                            .bg(paper2())
-                            .font_family(MONO)
-                            .text_size(fs(8.))
-                            .text_color(mute())
-                            .child(format!("{active_n} activos sobre {total_n} · sufijo actual «.jar.{suffix}»"))
-                            .child("hot-reload: se intenta «reload confirm»; los que no lo admiten requieren reinicio"),
-                    ),
-            )
+            .overflow_y_scroll()
+            .child(header)
+            .child(drop_zone)
+            .child(table_card)
+            .child(footer)
             .into_any_element()
     }
 

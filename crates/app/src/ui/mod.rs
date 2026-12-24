@@ -1662,6 +1662,24 @@ impl CubeDeck {
                         format!("BACKUPS · RETENCIÓN {} COPIAS", self.state.prefs.backup_retention),
                         "COPIA AUTOMÁTICA ANTES DE DESPLIEGUE".to_string(),
                     ),
+                    InstSub::Plugins => {
+                        let (active, total) = inst
+                            .map(|i| {
+                                let root = self.state.root.clone().unwrap_or_default();
+                                let list = jars::list_jars(
+                                    &jars::plugins_dir(&ops::resolve_dir(&root, &i.dir)),
+                                    &self.state.board.settings.disable_suffix_plugin,
+                                )
+                                .unwrap_or_default();
+                                let active = list.iter().filter(|j| j.active).count();
+                                (active, list.len())
+                            })
+                            .unwrap_or((0, 0));
+                        (
+                            format!("PLUGINS · {active} ACTIVOS DE {total}"),
+                            "HOT-RELOAD CON «reload confirm»".to_string(),
+                        )
+                    }
                     _ => (
                         format!("INSTANCIA {state_label}{uptime}"),
                         format!("RAM {mem} MB · UTF-8 · CUBEDECK v{APP_VERSION}"),
