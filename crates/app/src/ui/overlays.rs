@@ -794,21 +794,44 @@ impl CubeDeck {
         cx.notify();
     }
 
-    fn search_results(&self) -> Vec<(Tab, String, String)> {
+    fn search_results(&self) -> Vec<(Tab, String, String, Option<SettingsSection>)> {
         let q = self.text(&Field::Search).to_lowercase();
-        let mut out: Vec<(Tab, String, String)> = Vec::new();
+        let q = q.trim();
+        let mut out: Vec<(Tab, String, String, Option<SettingsSection>)> = Vec::new();
         for p in &self.state.board.projects {
-            if q.is_empty() || p.name.to_lowercase().contains(&q) {
-                out.push((Tab::Project(p.id), p.name.clone(), "proyecto".to_string()));
+            if q.is_empty() || p.name.to_lowercase().contains(q) {
+                out.push((Tab::Project(p.id), p.name.clone(), "proyecto".to_string(), None));
             }
         }
         for i in &self.state.board.instances {
-            if q.is_empty() || i.name.to_lowercase().contains(&q) {
+            if q.is_empty() || i.name.to_lowercase().contains(q) {
                 out.push((
                     Tab::Instance(i.id),
                     i.name.clone(),
                     format!("instancia · {} · :{}", i.state.label(), i.port),
+                    None,
                 ));
+            }
+        }
+        if q.is_empty() {
+            out.push((
+                Tab::Settings,
+                "Ajustes".to_string(),
+                "preferencias".to_string(),
+                None,
+            ));
+        } else {
+            let settings_query = "ajustes".starts_with(q) || q.starts_with("ajustes");
+            for (sec, label, _) in SETTINGS_SECTIONS {
+                let name_match = label.to_lowercase().contains(q);
+                if settings_query || name_match {
+                    out.push((
+                        Tab::Settings,
+                        format!("Ajustes › {label}"),
+                        "sección de ajustes".to_string(),
+                        Some(sec),
+                    ));
+                }
             }
         }
         out
@@ -818,10 +841,11 @@ impl CubeDeck {
         let results = self.search_results();
         let rows: Vec<AnyElement> = results
             .iter()
-            .take(8)
+            .take(10)
             .enumerate()
-            .map(|(idx, (tab, label, sub))| {
+            .map(|(idx, (tab, label, sub, section))| {
                 let tab = *tab;
+                let section = *section;
                 let label = label.clone();
                 let sub = sub.clone();
                 div()
@@ -847,17 +871,21 @@ impl CubeDeck {
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.modal = None;
                         this.focus_field = None;
-                        match tab {
-                            Tab::Project(id) => this.open_project(id, ProjectSub::Instancias, cx),
-                            Tab::Instance(id) => this.open_instance(id, InstSub::Resumen, window, cx),
-                            other => this.open_tab(other, window, cx),
+                        if let Some(sec) = section {
+                            this.open_settings(sec, cx);
+                        } else {
+                            match tab {
+                                Tab::Project(id) => this.open_project(id, ProjectSub::Instancias, cx),
+                                Tab::Instance(id) => this.open_instance(id, InstSub::Resumen, window, cx),
+                                other => this.open_tab(other, window, cx),
+                            }
                         }
                         cx.notify();
                     }))
                     .into_any_element()
             })
             .collect();
-        let input = self.render_input(Field::Search, "Buscar proyecto o instancia…", 0., false, cx);
+        let input = self.render_input(Field::Search, "Buscar proyecto, instancia o ajuste…", 0., false, cx);
         div()
             .flex()
             .flex_col()
@@ -906,13 +934,17 @@ impl CubeDeck {
     }
 
     pub fn open_first_search_result(&mut self, cx: &mut Context<Self>) {
-        if let Some((tab, _, _)) = self.search_results().into_iter().next() {
+        if let Some((tab, _, _, section)) = self.search_results().into_iter().next() {
             self.modal = None;
             self.focus_field = None;
-            match tab {
-                Tab::Project(id) => self.open_project(id, ProjectSub::Instancias, cx),
-                Tab::Instance(id) => self.activate_instance(id, InstSub::Resumen, cx),
-                other => self.activate_tab(other, cx),
+            if let Some(sec) = section {
+                self.open_settings(sec, cx);
+            } else {
+                match tab {
+                    Tab::Project(id) => self.open_project(id, ProjectSub::Instancias, cx),
+                    Tab::Instance(id) => self.activate_instance(id, InstSub::Resumen, cx),
+                    other => self.activate_tab(other, cx),
+                }
             }
             cx.notify();
         }
