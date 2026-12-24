@@ -112,7 +112,7 @@ pub fn default_server_properties(port: u16, motd: &str) -> String {
     props.set("online-mode", "true");
     props.set("level-name", "world");
     props.set("gamemode", "survival");
-    props.set("difficulty", "easy");
+    props.set("difficulty", "normal");
     props.set("allow-nether", "true");
     props.set("view-distance", "10");
     props.set("simulation-distance", "10");

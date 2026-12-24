@@ -174,6 +174,7 @@ pub enum PromptAction {
     NewFile { instance_id: i64, dir: PathBuf },
     NewFolder { instance_id: i64, dir: PathBuf },
     DeployTarget,
+    AddVariable { instance_id: i64 },
 }
 
 #[derive(Clone, Debug)]
@@ -239,6 +240,11 @@ pub enum Field {
     LaunchMemory,
     LaunchPort,
     LaunchMaxPlayers,
+    LaunchJar,
+    LaunchOnlineMode,
+    LaunchViewDistance,
+    LaunchDifficulty,
+    LaunchMotd,
     NewProjectName,
     NewProjectDesc,
     ProjectName,
@@ -390,6 +396,7 @@ pub struct CubeDeck {
     pub gate_error: Option<String>,
     pub launch_for: Option<i64>,
     pub launch_online_mode: bool,
+    pub launch_tab: u8,
     restore_size: Option<(f32, f32)>,
     close_hook: bool,
     allow_close: bool,
@@ -442,6 +449,11 @@ impl CubeDeck {
         inputs.insert(Field::LaunchMemory, InputBuf::default());
         inputs.insert(Field::LaunchPort, InputBuf::default());
         inputs.insert(Field::LaunchMaxPlayers, InputBuf::default());
+        inputs.insert(Field::LaunchJar, InputBuf::default());
+        inputs.insert(Field::LaunchOnlineMode, InputBuf::default());
+        inputs.insert(Field::LaunchViewDistance, InputBuf::default());
+        inputs.insert(Field::LaunchDifficulty, InputBuf::default());
+        inputs.insert(Field::LaunchMotd, InputBuf::default());
         inputs.insert(Field::ScheduleHour, InputBuf::new("04"));
         inputs.insert(Field::ScheduleMinute, InputBuf::new("00"));
         {
@@ -487,6 +499,7 @@ impl CubeDeck {
             gate_error: None,
             launch_for: None,
             launch_online_mode: true,
+            launch_tab: 0,
             restore_size: None,
             close_hook: false,
             allow_close: false,

@@ -120,7 +120,6 @@ impl CubeDeck {
             ));
         };
         let subtabs = self.inst_sub_bar(&inst, cx);
-        let header = self.inst_header(&inst, window, cx);
         let content: AnyElement = match self.inst_sub {
             InstSub::Resumen => self.instance_summary_view(&inst, window, cx),
             InstSub::Consola => self.instance_console_view(&inst, cx),
@@ -147,30 +146,11 @@ impl CubeDeck {
                     .flex_1()
                     .min_h(px(0.))
                     .w_full()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .flex_none()
-                            .w_full()
-                            .px(px(PAD_X))
-                            .pt(px(12.))
-                            .pb(px(10.))
-                            .child(header),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_h(px(0.))
-                            .w_full()
-                            .px(px(PAD_X))
-                            .pb(px(14.))
-                            .overflow_hidden()
-                            .child(content),
-                    ),
+                    .px(px(PAD_X))
+                    .pt(px(12.))
+                    .pb(px(14.))
+                    .overflow_hidden()
+                    .child(content),
             )
     }
 
@@ -328,7 +308,7 @@ impl CubeDeck {
     // Resumen
     // -----------------------------------------------------------------
 
-    fn instance_summary_view(&mut self, inst: &model::Instance, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn instance_summary_view(&mut self, inst: &model::Instance, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = inst.id;
         let root = self.state.root.clone().unwrap_or_default();
         let dir = ops::resolve_dir(&root, &inst.dir);
@@ -742,6 +722,7 @@ impl CubeDeck {
             div().into_any_element()
         };
 
+        let header = self.inst_header(inst, window, cx);
         div()
             .id("inst-summary-scroll")
             .flex()
@@ -751,6 +732,7 @@ impl CubeDeck {
             .min_h(px(0.))
             .w_full()
             .overflow_y_scroll()
+            .child(header)
             .child(crash_card)
             .child(metrics)
             .child(chart)
@@ -2528,17 +2510,27 @@ impl CubeDeck {
         self.set_text(Field::LaunchJava, java);
         self.set_text(Field::LaunchFlags, inst.flags.clone());
         self.set_text(Field::LaunchMemory, inst.memory_mb.to_string());
+        self.set_text(Field::LaunchJar, inst.jar.clone());
         let port = props
             .get("server-port")
             .and_then(|p| p.parse::<u16>().ok())
             .unwrap_or(inst.port);
         self.set_text(Field::LaunchPort, port.to_string());
-        let max_players = props.get("max-players").unwrap_or("20").to_string();
-        self.set_text(Field::LaunchMaxPlayers, max_players);
-        self.launch_online_mode = props
-            .get("online-mode")
-            .map(|v| v.eq_ignore_ascii_case("true"))
-            .unwrap_or(true);
+        self.set_text(
+            Field::LaunchMaxPlayers,
+            props.get("max-players").unwrap_or("20").to_string(),
+        );
+        let online = props.get("online-mode").map(prop_bool).unwrap_or(true);
+        self.set_text(Field::LaunchOnlineMode, if online { "true" } else { "false" });
+        self.set_text(
+            Field::LaunchViewDistance,
+            props.get("view-distance").unwrap_or("10").to_string(),
+        );
+        self.set_text(
+            Field::LaunchDifficulty,
+            props.get("difficulty").unwrap_or("normal").to_string(),
+        );
+        self.set_text(Field::LaunchMotd, props.get("motd").unwrap_or("").to_string());
         self.launch_for = Some(inst.id);
     }
 
@@ -2549,13 +2541,15 @@ impl CubeDeck {
         let max_limit = self.state.board.settings.max_memory_mb;
         let memory = match self.text(&Field::LaunchMemory).trim().parse::<u32>() {
             Ok(m) if m > max_limit => {
-                self.state.toast_err(format!("La memoria supera el límite configurado ({max_limit} MB)."));
+                self.state
+                    .toast_err(format!("La memoria supera el límite configurado ({max_limit} MB)."));
                 cx.notify();
                 return;
             }
             Ok(m) if m >= 256 => m,
             _ => {
-                self.state.toast_err("La memoria debe ser un número de MB (mínimo 256).".to_string());
+                self.state
+                    .toast_err("La memoria debe ser un número de MB (mínimo 256).".to_string());
                 cx.notify();
                 return;
             }
@@ -2563,46 +2557,97 @@ impl CubeDeck {
         let port = match self.text(&Field::LaunchPort).trim().parse::<u16>() {
             Ok(p) if p > 0 => p,
             _ => {
-                self.state.toast_err("El puerto debe ser un número entre 1 y 65535.".to_string());
+                self.state
+                    .toast_err("El puerto debe ser un número entre 1 y 65535.".to_string());
                 cx.notify();
                 return;
             }
         };
-        if let Some(other) = self.state.board.instances.iter().find(|o| o.id != id && o.port == port) {
+        if let Some(other) = self
+            .state
+            .board
+            .instances
+            .iter()
+            .find(|o| o.id != id && o.port == port)
+        {
             self.state.toast_err(format!("El puerto {port} ya lo usa {}.", other.name));
             cx.notify();
             return;
         }
-        let max_players = self
-            .text(&Field::LaunchMaxPlayers)
-            .trim()
-            .parse::<u32>()
-            .unwrap_or(20)
-            .clamp(1, 1000);
+        let max_players = match self.text(&Field::LaunchMaxPlayers).trim().parse::<u32>() {
+            Ok(n) if (1..=1000).contains(&n) => n,
+            _ => {
+                self.state.toast_err("max-players debe ser un número entre 1 y 1000.".to_string());
+                cx.notify();
+                return;
+            }
+        };
+        let view_distance = match self.text(&Field::LaunchViewDistance).trim().parse::<u32>() {
+            Ok(n) if (3..=32).contains(&n) => n,
+            _ => {
+                self.state.toast_err("view-distance debe ser un número entre 3 y 32.".to_string());
+                cx.notify();
+                return;
+            }
+        };
+        let difficulty = self.text(&Field::LaunchDifficulty).trim().to_ascii_lowercase();
+        if !matches!(difficulty.as_str(), "peaceful" | "easy" | "normal" | "hard") {
+            self.state
+                .toast_err("difficulty debe ser peaceful, easy, normal o hard.".to_string());
+            cx.notify();
+            return;
+        }
+        let online_raw = self.text(&Field::LaunchOnlineMode).trim().to_ascii_lowercase();
+        let online = match online_raw.as_str() {
+            "true" | "1" | "yes" | "on" | "sí" | "si" => true,
+            "false" | "0" | "no" | "off" => false,
+            _ => {
+                self.state
+                    .toast_err("online-mode debe ser true o false.".to_string());
+                cx.notify();
+                return;
+            }
+        };
         let java = self.text(&Field::LaunchJava).trim().to_string();
         let flags = self.text(&Field::LaunchFlags).trim().to_string();
+        let jar = self.text(&Field::LaunchJar).trim().to_string();
+        let motd = self.text(&Field::LaunchMotd).trim().to_string();
+        let root = self.state.root.clone().unwrap_or_default();
+        let dir = ops::resolve_dir(&root, &inst.dir);
+        if jar.contains(['/', '\\']) || jar.contains("..") {
+            self.state.toast_err("El jar debe ser un nombre de archivo dentro de la carpeta de la instancia.".to_string());
+            cx.notify();
+            return;
+        }
+        if !jar.is_empty() && !dir.join(&jar).is_file() {
+            self.state
+                .toast_err(format!("No existe el jar «{jar}» en la carpeta de la instancia."));
+            cx.notify();
+            return;
+        }
         if let Some(entry) = self.state.board.instances.iter_mut().find(|i| i.id == id) {
             entry.java = java.clone();
             entry.flags = flags.clone();
             entry.memory_mb = memory;
             entry.port = port;
+            entry.jar = jar.clone();
         }
         if let Some(store) = &self.state.store {
             if let Some(updated) = self.state.board.find_instance(id) {
                 let _ = store.save_instance(updated);
             }
         }
-        if let Some(root) = self.state.root.clone() {
-            let dir = ops::resolve_dir(&root, &inst.dir);
-            let path = dir.join("server.properties");
-            let text = fs::read_to_string(&path).unwrap_or_default();
-            let mut props = mc::Properties::parse(&text);
-            props.set("server-port", &port.to_string());
-            props.set("max-players", &max_players.to_string());
-            props.set("online-mode", if self.launch_online_mode { "true" } else { "false" });
-            if !text.is_empty() || dir.is_dir() {
-                let _ = fs::write(&path, props.render());
-            }
+        let path = dir.join("server.properties");
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        let mut props = mc::Properties::parse(&text);
+        props.set("server-port", &port.to_string());
+        props.set("max-players", &max_players.to_string());
+        props.set("online-mode", if online { "true" } else { "false" });
+        props.set("view-distance", &view_distance.to_string());
+        props.set("difficulty", &difficulty);
+        props.set("motd", &motd);
+        if !text.is_empty() || dir.is_dir() {
+            let _ = fs::write(&path, props.render());
         }
         let running = self.state.running.contains_key(&id);
         self.state.log_event(
@@ -2614,7 +2659,9 @@ impl CubeDeck {
                 if running { " · reiniciando" } else { "" }
             ),
         );
-        self.launch_for = Some(id);
+        if let Some(updated) = self.state.board.find_instance(id).cloned() {
+            self.sync_launch_inputs(&updated);
+        }
         if running {
             self.state.stop_instance(id, true);
             self.state.toast_ok("Arranque guardado · reiniciando instancia…");
@@ -2631,11 +2678,232 @@ impl CubeDeck {
         }
         let root = self.state.root.clone().unwrap_or_default();
         let dir = ops::resolve_dir(&root, &inst.dir);
-        let java = self.text(&Field::LaunchJava);
-        let java_display = if java.trim().is_empty() {
+        let props_text = fs::read_to_string(dir.join("server.properties")).unwrap_or_default();
+        let props = mc::Properties::parse(&props_text);
+
+        // Cabecera fiel a Pencil: INSTANCIA · ARRANQUE / Java, jar y variables.
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .w_full()
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(eyebrow("INSTANCIA · ARRANQUE", navy()))
+                    .child(title("Java, jar y variables", 24.)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(btn_primary(
+                        "launch-save",
+                        "▣ Guardar y reiniciar",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| this.save_launch(id, cx)),
+                    ))
+                    .child(btn_secondary(
+                        "launch-reset",
+                        "↺ Restablecer",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            if let Some(inst) = this.state.board.find_instance(id).cloned() {
+                                this.sync_launch_inputs(&inst);
+                                this.state.toast_ok("Cambios descartados");
+                            }
+                            cx.notify();
+                        }),
+                    )),
+            );
+
+        // ---- JAVA DE ESTA INSTANCIA ----
+        let current_java = self.text(&Field::LaunchJava);
+        let current_eff = if current_java.trim().is_empty() {
+            self.state.board.settings.default_java.clone()
+        } else {
+            current_java.clone()
+        };
+        let mut java_rows: Vec<AnyElement> = Vec::new();
+        let mut listed_current = false;
+        let mut java_entries: Vec<(String, String, String)> = self
+            .state
+            .javas
+            .iter()
+            .take(6)
+            .map(|j| (format!("{} {}", j.vendor, j.version), j.path.clone(), j.source.clone()))
+            .collect();
+        if let Some(pos) = java_entries
+            .iter()
+            .position(|(_, p, _)| p.eq_ignore_ascii_case(&current_eff))
+        {
+            listed_current = true;
+            let _ = pos;
+        }
+        if !listed_current && !current_eff.trim().is_empty() {
+            let origin = if current_eff.eq_ignore_ascii_case("java") {
+                "PATH".to_string()
+            } else {
+                "manual".to_string()
+            };
+            java_entries.insert(0, ("Java seleccionado".to_string(), current_eff.clone(), origin));
+        }
+        for (label, path, origin) in java_entries {
+            let selected = current_eff.eq_ignore_ascii_case(&path);
+            let click_path = path.clone();
+            java_rows.push(
+                div()
+                    .id(SharedString::from(format!("launch-java-{path}")))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .px(px(14.))
+                    .py(px(7.))
+                    .when(selected, |d| d.bg(ok_bg()))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(hover_bg()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(14.))
+                            .h(px(14.))
+                            .rounded(px(7.))
+                            .border_1()
+                            .border_color(if selected { navy() } else { rule() })
+                            .bg(paper3())
+                            .when(selected, |d| d.child(div().w(px(6.)).h(px(6.)).rounded(px(3.)).bg(navy()))),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(180.))
+                            .font_family(DISPLAY)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(fs(10.))
+                            .text_color(ink())
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .font_family(MONO)
+                            .text_size(fs(8.5))
+                            .text_color(mute())
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .child(path.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(MONO)
+                            .text_size(fs(8.))
+                            .text_color(mute())
+                            .child(origin),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_text(Field::LaunchJava, click_path.clone());
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let detected = self.state.javas.len();
+        let java_card = card()
+            .w_full()
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .px(px(14.))
+                    .py(px(9.))
+                    .child(label_section("JAVA DE ESTA INSTANCIA"))
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(fs(8.))
+                            .text_color(mute())
+                            .child(format!("{detected} detectados · puedes elegir otro")),
+                    ),
+            )
+            .child(
+                div()
+                    .px(px(14.))
+                    .pb(px(6.))
+                    .child(
+                        div()
+                            .id("launch-pick-java")
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .px(px(12.))
+                            .py(px(7.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_dashed()
+                            .border_color(rule())
+                            .cursor_pointer()
+                            .hover(|s| s.border_color(navy()).bg(hover_bg()))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(glyph("▭", navy(), 12.))
+                                    .child(
+                                        div()
+                                            .font_family(MONO)
+                                            .text_size(fs(9.))
+                                            .text_color(navy())
+                                            .child("Elegir un Java manualmente…"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(fs(8.))
+                                    .text_color(mute())
+                                    .child("abre el explorador"),
+                            )
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.pick_file("Elegir java.exe", cx, |this, path, _cx| {
+                                    this.set_text(Field::LaunchJava, path.to_string_lossy().to_string());
+                                });
+                            })),
+                    ),
+            )
+            .when(!java_rows.is_empty(), |d| d.child(div().w_full().h(px(1.)).bg(rule_soft())))
+            .children(java_rows);
+
+        // ---- COMANDO GENERADO ----
+        let java_display = self.text(&Field::LaunchJava);
+        let java_trim = java_display.trim();
+        let program = if java_trim.is_empty() || java_trim.eq_ignore_ascii_case("java") || java_trim.eq_ignore_ascii_case("java.exe") {
             "java".to_string()
         } else {
-            java.trim().to_string()
+            let file_name = std::path::Path::new(java_trim)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| java_trim.to_string());
+            if file_name.eq_ignore_ascii_case("java.exe") || file_name.eq_ignore_ascii_case("java") {
+                "java".to_string()
+            } else if java_trim.contains(' ') {
+                format!("\"{java_trim}\"")
+            } else {
+                java_trim.to_string()
+            }
         };
         let memory_live = self
             .text(&Field::LaunchMemory)
@@ -2643,203 +2911,261 @@ impl CubeDeck {
             .parse::<u32>()
             .unwrap_or(inst.memory_mb);
         let flags_live = self.text(&Field::LaunchFlags);
-        let jar = if inst.jar.is_empty() {
+        let jar_live_raw = self.text(&Field::LaunchJar);
+        let jar_live = if jar_live_raw.trim().is_empty() {
             "server.jar".to_string()
         } else {
-            inst.jar.clone()
+            jar_live_raw.trim().to_string()
         };
-        let args = mc::launch_args(&jar, memory_live, &flags_live);
-        let quote = |v: &str| {
-            if v.contains(' ') && !v.starts_with('"') {
-                format!("\"{v}\"")
-            } else {
-                v.to_string()
-            }
-        };
-        let command = format!(
-            "{} {}",
-            quote(&java_display),
-            args.iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ")
-        );
-        let major = self.state.java_major_for_path(&java_display);
-        let required = ops::required_java(&inst.jar);
-        let eula = ops::eula_accepted(&dir);
-
-        let java_input = self.render_input(Field::LaunchJava, "java o ruta a java.exe", 0., true, cx);
-        let flags_input = self.render_input(Field::LaunchFlags, "-XX:+UseG1GC …", 0., true, cx);
-        let memory_input = self.render_input(Field::LaunchMemory, "2048", 120., true, cx);
-        let port_input = self.render_input(Field::LaunchPort, "25565", 120., true, cx);
-        let max_players_input = self.render_input(Field::LaunchMaxPlayers, "20", 120., true, cx);
-
-        let java_chips: Vec<AnyElement> = self
-            .state
-            .javas
-            .iter()
-            .take(6)
-            .map(|j| {
-                let path = j.path.clone();
-                let label = j.label();
-                let selected = java_display == j.path;
-                div()
-                    .id(SharedString::from(format!("launch-java-{}", j.path)))
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(px(3.))
-                    .border_1()
-                    .border_color(if selected { navy() } else { rule_soft() })
-                    .bg(if selected { ok_bg() } else { paper3() })
-                    .font_family(MONO)
-                    .text_size(fs(8.))
-                    .text_color(if selected { navy() } else { ink_soft() })
-                    .cursor_pointer()
-                    .hover(|s| s.border_color(navy()))
-                    .child(label)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_text(Field::LaunchJava, path.clone());
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-
-        let editor_card = card_pad()
+        let mut cmd_parts = vec![program, format!("-Xmx{memory_live}M")];
+        for flag in flags_live.split_whitespace() {
+            cmd_parts.push(flag.to_string());
+        }
+        cmd_parts.push("-jar".to_string());
+        cmd_parts.push(jar_live);
+        cmd_parts.push("nogui".to_string());
+        let command = cmd_parts.join(" ");
+        let command_strip = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
             .w_full()
-            .gap_2()
+            .flex_none()
+            .px(px(14.))
+            .py(px(9.))
+            .rounded(px(4.))
+            .bg(console_bg())
+            .border_1()
+            .border_color(console_rule())
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .w_full()
-                    .child(label_section("EDITAR ARRANQUE"))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(btn_secondary(
-                                "launch-reset",
-                                "Restablecer",
-                                cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    if let Some(inst) = this.state.board.find_instance(id).cloned() {
-                                        this.sync_launch_inputs(&inst);
-                                        this.state.toast_ok("Cambios descartados");
-                                    }
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(btn_primary(
-                                "launch-save",
-                                "Guardar y reiniciar",
-                                cx.listener(move |this, _: &ClickEvent, _window, cx| this.save_launch(id, cx)),
-                            )),
-                    ),
+                    .font_family(MONO)
+                    .text_size(fs(7.5))
+                    .text_color(console_dim())
+                    .child("COMANDO GENERADO"),
             )
+            .child(
+                div()
+                    .font_family(MONO)
+                    .text_size(fs(9.5))
+                    .text_color(console_ink())
+                    .child(command),
+            );
+
+        // ---- PESTAÑAS INTERNAS ----
+        let launch_tabs: [(&str, u8); 3] = [
+            ("Arranque (java -jar)", 0),
+            ("server.properties", 1),
+            ("Variables personalizadas", 2),
+        ];
+        let tabs_row = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .w_full()
+            .flex_none()
+            .border_b_1()
+            .border_color(rule_soft())
+            .children(
+                launch_tabs
+                    .into_iter()
+                    .map(|(label, idx)| {
+                        let active = self.launch_tab == idx;
+                        div()
+                            .id(SharedString::from(format!("launch-tab-{idx}")))
+                            .px(px(12.))
+                            .py(px(7.))
+                            .border_b(px(2.))
+                            .border_color(if active { navy() } else { rgba(0x00000000) })
+                            .text_size(fs(10.))
+                            .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                            .text_color(if active { navy() } else { mute() })
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(ink()))
+                            .child(label)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.launch_tab = idx;
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>(),
+            );
+
+        // ---- TABLA DE VARIABLES ----
+        let table_header = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(26.))
+            .px(px(14.))
+            .bg(paper2())
+            .font_family(MONO)
+            .text_size(fs(7.5))
+            .text_color(mute())
+            .child(div().w(px(190.)).child("VARIABLE"))
+            .child(div().flex_1().child("VALOR"))
+            .child(div().w(px(170.)).flex().justify_end().child("ORIGEN"));
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let row_label = |name: &str, value_el: AnyElement, origin: &str| -> AnyElement {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .w_full()
+                .px(px(14.))
+                .py(px(5.))
+                .border_b_1()
+                .border_color(rule_soft())
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(190.))
+                        .font_family(MONO)
+                        .text_size(fs(9.5))
+                        .text_color(ink_soft())
+                        .child(name.to_string()),
+                )
+                .child(div().flex_1().min_w(px(0.)).child(value_el))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(170.))
+                        .flex()
+                        .justify_end()
+                        .font_family(MONO)
+                        .text_size(fs(8.))
+                        .text_color(mute())
+                        .child(origin.to_string()),
+                )
+                .into_any_element()
+        };
+        let readonly_value = |value: &str| -> AnyElement {
+            div()
+                .flex()
+                .items_center()
+                .w_full()
+                .h(px(30.))
+                .px(px(9.))
+                .rounded(px(4.))
+                .bg(paper3())
+                .border_1()
+                .border_color(rule_soft())
+                .font_family(MONO)
+                .text_size(fs(10.))
+                .text_color(mute())
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .child(value.to_string())
+                .into_any_element()
+        };
+
+        let custom_rows: Vec<(String, String)> = props
+            .entries()
+            .into_iter()
+            .filter(|(k, _)| !is_known_server_property(k))
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+
+        let tab = self.launch_tab;
+        if tab == 0 || tab == 1 {
+            if tab == 0 {
+                let el = self.render_input(Field::LaunchJar, "server.jar", 0., true, cx);
+                rows.push(row_label("jar", el, "arranque"));
+                let el = self.render_input(Field::LaunchMemory, "2048", 0., true, cx);
+                rows.push(row_label("memory", el, "arranque · MB"));
+                let el = self.render_input(Field::LaunchFlags, "-XX:+UseG1GC …", 0., true, cx);
+                rows.push(row_label("jvm.flags", el, "arranque"));
+                rows.push(row_label("nogui", readonly_value("true"), "arranque"));
+            }
+            let el = self.render_input(Field::LaunchPort, "25565", 0., true, cx);
+            rows.push(row_label("server-port", el, "server.properties"));
+            let el = self.render_input(Field::LaunchOnlineMode, "true", 0., true, cx);
+            rows.push(row_label("online-mode", el, "server.properties"));
+            let el = self.render_input(Field::LaunchMaxPlayers, "20", 0., true, cx);
+            rows.push(row_label("max-players", el, "server.properties"));
+            let el = self.render_input(Field::LaunchViewDistance, "10", 0., true, cx);
+            rows.push(row_label("view-distance", el, "server.properties"));
+            let el = self.render_input(Field::LaunchDifficulty, "normal", 0., true, cx);
+            rows.push(row_label("difficulty", el, "server.properties"));
+            let el = self.render_input(Field::LaunchMotd, "A Minecraft Server", 0., true, cx);
+            rows.push(row_label("motd", el, "server.properties"));
+        }
+        if tab == 0 || tab == 2 {
+            if custom_rows.is_empty() && tab == 2 {
+                rows.push(
+                    div()
+                        .px(px(14.))
+                        .py(px(16.))
+                        .text_size(fs(9.5))
+                        .text_color(mute())
+                        .child("Sin variables personalizadas. Pulsa «Añadir variable» para escribir una clave=valor en server.properties.")
+                        .into_any_element(),
+                );
+            }
+            for (k, v) in &custom_rows {
+                rows.push(row_label(k, readonly_value(v), "personalizada"));
+            }
+        }
+        if tab == 1 {
+            let extra: Vec<(String, String)> = props
+                .entries()
+                .into_iter()
+                .filter(|(k, _)| {
+                    is_known_server_property(k)
+                        && !matches!(
+                            *k,
+                            "server-port"
+                                | "online-mode"
+                                | "max-players"
+                                | "view-distance"
+                                | "difficulty"
+                                | "motd"
+                        )
+                })
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            for (k, v) in &extra {
+                rows.push(row_label(k, readonly_value(v), "server.properties"));
+            }
+        }
+
+        let table_card = card().w_full().flex_none().child(table_header).children(rows);
+
+        // ---- PIE: añadir variable ----
+        let footer = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .flex_none()
+            .pt(px(2.))
+            .child(btn_secondary(
+                "launch-add-variable",
+                "＋ Añadir variable",
+                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.set_text(Field::ModalInput, "");
+                    let hint = "Escribe clave=valor. Se guarda en server.properties; si la clave no está en el panel se marca como personalizada.".to_string();
+                    this.open_modal(
+                        Modal::Prompt {
+                            title: "Añadir variable".into(),
+                            hint,
+                            action: PromptAction::AddVariable { instance_id: id },
+                        },
+                        window,
+                        cx,
+                    );
+                }),
+            ))
             .child(
                 div()
                     .font_family(MONO)
                     .text_size(fs(8.))
                     .text_color(mute())
-                    .child("Los cambios piden reinicio: si la instancia está en marcha se guarda y se reinicia; si no, se aplican al arrancar."),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(label_section("JAVA"))
-                    .child(java_input)
-                    .when(!java_chips.is_empty(), |d| {
-                        d.child(div().flex().flex_wrap().gap_1().pt(px(2.)).children(java_chips))
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(label_section("FLAGS JVM"))
-                    .child(flags_input),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_4()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .flex_1()
-                            .child(label_section(format!(
-                                "MEMORIA (MB) · LÍMITE {}",
-                                self.state.board.settings.max_memory_mb
-                            )))
-                            .child(memory_input),
-                    )
-                    .child(div().flex().flex_col().gap_1().w(px(150.)).child(label_section("PUERTO")).child(port_input))
-                    .child(div().flex().flex_col().gap_1().w(px(150.)).child(label_section("MAX-PLAYERS")).child(max_players_input)),
-            )
-            .child(self.checkbox(
-                self.launch_online_mode,
-                "online-mode (autenticación de Mojang)",
-                "launch-online-mode",
-                cx,
-                |this| this.launch_online_mode = !this.launch_online_mode,
-            ));
+                    .child("las personalizadas sobrescriben a server.properties"),
+            );
 
-        let command_card = card_pad()
-            .w_full()
-            .gap_2()
-            .child(label_section("COMANDO EXACTO (VISTA PREVIA EN VIVO)"))
-            .child(
-                div()
-                    .w_full()
-                    .p(px(12.))
-                    .rounded(px(4.))
-                    .bg(console_bg())
-                    .border_1()
-                    .border_color(console_rule())
-                    .font_family(MONO)
-                    .text_size(fs(9.))
-                    .text_color(console_ink())
-                    .child(command),
-            )
-            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(format!("directorio de trabajo: {}", dir.to_string_lossy())));
-        let rows = vec![
-            ("Java en uso", java_display.clone()),
-            ("Java detectado", match major {
-                Some(m) => format!("Java {m}"),
-                None => "sin detectar (se usará el del PATH al lanzar)".to_string(),
-            }),
-            ("Java requerido", match required {
-                Some(r) => format!("Java {r} para {}", inst.jar),
-                None => "—".to_string(),
-            }),
-            ("Memoria", format!("-Xms{memory_live}M / -Xmx{memory_live}M")),
-            ("Jar", if inst.jar.is_empty() { "descargando…".to_string() } else { inst.jar.clone() }),
-            ("EULA", if eula { "aceptada (eula=true)".to_string() } else { "pendiente (eula=false)".to_string() }),
-            ("Directorio", dir.to_string_lossy().to_string()),
-        ];
-        let details = card_pad().w_full().gap_1().child(label_section("RESUMEN ACTUAL")).children(rows.into_iter().map(|(k, v)| kv_row(k, v)));
-        let java_home = std::env::var("JAVA_HOME").unwrap_or_else(|_| "(no definido)".into());
-        let path_java: Vec<String> = std::env::var("PATH")
-            .unwrap_or_default()
-            .split(';')
-            .filter(|p| p.to_ascii_lowercase().contains("java") || p.to_ascii_lowercase().contains("jdk"))
-            .take(4)
-            .map(|s| s.to_string())
-            .collect();
-        let env_card = card_pad()
-            .w_full()
-            .gap_2()
-            .child(label_section("VARIABLES DE ENTORNO"))
-            .child(kv_row("JAVA_HOME", java_home))
-            .when(path_java.is_empty(), |d| d.child(kv_row("PATH", "(sin entradas de Java visibles)")))
-            .children(path_java.into_iter().map(|p| kv_row("PATH · java", p)))
-            .child(kv_row("CWD del proceso", dir.to_string_lossy().to_string()))
-            .child(div().text_size(fs(9.5)).text_color(mute()).child("El proceso hereda el entorno de CubeDeck. Los flags y el jar viajan como argumentos; el lector de consola usa stdout, stderr y stdin del proceso."));
         div()
             .id("launch-scroll")
             .flex()
@@ -2849,10 +3175,12 @@ impl CubeDeck {
             .min_h(px(0.))
             .w_full()
             .overflow_y_scroll()
-            .child(editor_card)
-            .child(command_card)
-            .child(details)
-            .child(env_card)
+            .child(header)
+            .child(java_card)
+            .child(command_strip)
+            .child(tabs_row)
+            .child(table_card)
+            .child(footer)
             .into_any_element()
     }
 
@@ -2927,4 +3255,36 @@ impl BoardExt for model::Board {
     fn find_project_opt(&self, id: Option<i64>) -> Option<&model::Project> {
         id.and_then(|pid| self.find_project(pid))
     }
+}
+
+fn prop_bool(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "true" | "1" | "yes" | "on" | "sí" | "si"
+    )
+}
+
+fn is_known_server_property(key: &str) -> bool {
+    matches!(
+        key,
+        "motd"
+            | "server-port"
+            | "max-players"
+            | "online-mode"
+            | "level-name"
+            | "gamemode"
+            | "difficulty"
+            | "allow-nether"
+            | "view-distance"
+            | "simulation-distance"
+            | "spawn-protection"
+            | "pvp"
+            | "enable-command-block"
+            | "white-list"
+            | "enforce-secure-profile"
+            | "enable-status"
+            | "enable-rcon"
+            | "rcon.port"
+            | "rcon.password"
+    )
 }

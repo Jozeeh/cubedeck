@@ -635,6 +635,40 @@ impl CubeDeck {
                     Err(e) => self.state.toast_err(format!("No se pudo crear: {e}")),
                 }
             }
+            PromptAction::AddVariable { instance_id } => {
+                let (key, value) = match value.split_once('=').or_else(|| value.split_once(':')) {
+                    Some((k, v)) => (k.trim().to_string(), v.trim().to_string()),
+                    None => (value.clone(), String::new()),
+                };
+                if key.is_empty()
+                    || !key
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                {
+                    self.state.toast_err("Usa clave=valor con una clave de letras, números, punto, guion o guion bajo.");
+                    cx.notify();
+                    return;
+                }
+                let Some(root) = self.state.root.clone() else {
+                    return;
+                };
+                let Some(inst) = self.state.board.find_instance(instance_id).cloned() else {
+                    return;
+                };
+                let path = ops::resolve_dir(&root, &inst.dir).join("server.properties");
+                let text = fs::read_to_string(&path).unwrap_or_default();
+                let mut props = mc::Properties::parse(&text);
+                props.set(&key, &value);
+                match fs::write(&path, props.render()) {
+                    Ok(()) => {
+                        self.launch_for = None;
+                        self.modal = None;
+                        self.state.log_event(Some(instance_id), "info", &format!("Variable añadida: {key}={value}"));
+                        self.state.toast_ok(format!("Variable añadida: {key}"));
+                    }
+                    Err(e) => self.state.toast_err(format!("No se pudo escribir server.properties: {e}")),
+                }
+            }
             PromptAction::DeployTarget => {
                 let _path = PathBuf::from(&value);
                 if !self.state.prefs.deploy_targets.iter().any(|t| t == &value) {
