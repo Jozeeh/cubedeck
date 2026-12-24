@@ -180,6 +180,9 @@ impl CubeDeck {
             Modal::ConfirmDeleteFile { instance_id, path, is_dir } => {
                 self.modal_confirm_delete(instance_id, path, is_dir, cx)
             }
+            Modal::ConfirmVacuum { instance_id, path } => {
+                self.modal_confirm_vacuum(instance_id, path, cx)
+            }
             Modal::Prompt { title: title_text, hint, action } => {
                 self.modal_prompt(title_text, hint, action, window, cx)
             }
@@ -521,6 +524,115 @@ impl CubeDeck {
                                     this.state.toast_ok(format!("Borrado: {file_name}"));
                                 }
                                 Err(e) => this.state.toast_err(format!("No se pudo borrar: {e}")),
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+                ],
+            ))
+    }
+
+    fn modal_confirm_vacuum(&mut self, instance_id: i64, path: PathBuf, cx: &mut Context<Self>) -> Div {
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let live = self.state.running.contains_key(&instance_id)
+            || self
+                .state
+                .board
+                .find_instance(instance_id)
+                .map(|i| i.busy())
+                .unwrap_or(false);
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        div()
+            .flex()
+            .flex_col()
+            .w(px(480.))
+            .bg(paper())
+            .border_1()
+            .border_color(rule())
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(self.modal_title_bar("Compactar base SQLite", "VACUUM · REESCRIBE EL ARCHIVO", cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p(px(22.))
+                    .child(
+                        div()
+                            .text_size(fs(11.))
+                            .text_color(ink_soft())
+                            .child(format!(
+                                "¿Compactar {file_name} ({}) con VACUUM?",
+                                crate::state::format_bytes(size)
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(fs(9.5))
+                            .text_color(mute())
+                            .child("VACUUM reescribe la base de datos para recuperar el espacio de las filas borradas. Es una escritura en disco: si la instancia está en marcha el archivo puede estar bloqueado."),
+                    )
+                    .when(live, |d| {
+                        d.child(
+                            div()
+                                .p(px(9.))
+                                .rounded(px(4.))
+                                .bg(warn_bg())
+                                .border_1()
+                                .border_color(amber())
+                                .text_size(fs(9.))
+                                .text_color(ink_soft())
+                                .child("La instancia está en marcha. Deténla antes de compactar para evitar bloqueos."),
+                        )
+                    }),
+            )
+            .child(self.modal_footer(
+                div().into_any_element(),
+                vec![
+                    btn_secondary(
+                        "vacuum-cancel",
+                        "Cancelar",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.close_modal(cx)),
+                    )
+                    .into_any_element(),
+                    btn_primary(
+                        "vacuum-confirm",
+                        "Compactar",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            if this.state.running.contains_key(&instance_id) {
+                                this.state.toast_err("Detén la instancia antes de compactar la base.");
+                                cx.notify();
+                                return;
+                            }
+                            match dbview::vacuum_file(&path) {
+                                Ok((before, after)) => {
+                                    this.modal = None;
+                                    this.state.log_event(
+                                        Some(instance_id),
+                                        "info",
+                                        &format!(
+                                            "Base compactada: {file_name} ({} → {})",
+                                            crate::state::format_bytes(before),
+                                            crate::state::format_bytes(after)
+                                        ),
+                                    );
+                                    this.state.toast_ok(format!(
+                                        "Compactada: {} → {}",
+                                        crate::state::format_bytes(before),
+                                        crate::state::format_bytes(after)
+                                    ));
+                                    if this.db_view.path.as_ref() == Some(&path) {
+                                        this.db_view.refresh_tables();
+                                    }
+                                }
+                                Err(e) => {
+                                    this.state.toast_err(format!("No se pudo compactar: {e}"));
+                                }
                             }
                             cx.notify();
                         }),

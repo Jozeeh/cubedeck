@@ -946,22 +946,7 @@ impl CubeDeck {
                                     .hover(|s| s.bg(console_rule()))
                                     .child("⋯")
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                        let mut recent: Vec<String> = this
-                                            .state
-                                            .log
-                                            .iter()
-                                            .filter(|l| l.instance_id == Some(id))
-                                            .rev()
-                                            .take(200)
-                                            .map(|l| format!("{} {} {}", l.stamp, l.level.label(), l.message))
-                                            .collect();
-                                        recent.reverse();
-                                        if recent.is_empty() {
-                                            this.state.toast_ok("No hay líneas que copiar.");
-                                        } else {
-                                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(recent.join("\n")));
-                                            this.state.toast_ok("Últimas líneas de la consola copiadas al portapapeles.");
-                                        }
+                                        this.console_menu = !this.console_menu;
                                         cx.notify();
                                     })),
                             )
@@ -985,6 +970,91 @@ impl CubeDeck {
                             ),
                     ),
             )
+            .when(self.console_menu, |d| {
+                let copy_id = id;
+                let clear_id = id;
+                let menu_btn = |id: &'static str, label: &'static str| {
+                    div()
+                        .id(id)
+                        .px(px(7.))
+                        .py(px(2.))
+                        .rounded(px(3.))
+                        .font_family(MONO)
+                        .text_size(fs(8.))
+                        .text_color(console_info())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(console_rule()))
+                        .child(label)
+                };
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .flex_none()
+                        .px(px(12.))
+                        .py(px(6.))
+                        .bg(console_head())
+                        .border_b_1()
+                        .border_color(console_rule())
+                        .child(
+                            menu_btn(
+                                if is_secondary { "inst-console-menu-copy-2" } else { "inst-console-menu-copy" },
+                                "Copiar salida (últimas 200)",
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                let mut recent: Vec<String> = this
+                                    .state
+                                    .log
+                                    .iter()
+                                    .filter(|l| l.instance_id == Some(copy_id))
+                                    .rev()
+                                    .take(200)
+                                    .map(|l| format!("{} {} {}", l.stamp, l.level.label(), l.message))
+                                    .collect();
+                                recent.reverse();
+                                if recent.is_empty() {
+                                    this.state.toast_ok("No hay líneas que copiar.");
+                                } else {
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(recent.join("\n")));
+                                    this.state.toast_ok("Últimas líneas de la consola copiadas al portapapeles.");
+                                }
+                                this.console_menu = false;
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            menu_btn(
+                                if is_secondary { "inst-console-menu-clear-2" } else { "inst-console-menu-clear" },
+                                "Limpiar consola",
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.state.clear_console(clear_id);
+                                this.state.toast_ok("Consola limpiada en memoria (los eventos siguen en SQLite).");
+                                this.console_menu = false;
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            menu_btn(
+                                if is_secondary { "inst-console-menu-logs-2" } else { "inst-console-menu-logs" },
+                                "Ir al registro de logs",
+                            )
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.console_menu = false;
+                                this.open_tab(Tab::Logs, window, cx);
+                            })),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .font_family(MONO)
+                                .text_size(fs(7.5))
+                                .text_color(console_dim())
+                                .child("clic en ⋯ o Esc para cerrar"),
+                        ),
+                )
+            })
             .child(
                 div()
                     .id(scroll_id)
@@ -1559,11 +1629,12 @@ impl CubeDeck {
             .into_any_element()
     }
 
-    fn db_panel_for(&mut self, _inst_id: i64, cx: &mut Context<Self>) -> AnyElement {
+    fn db_panel_for(&mut self, inst_id: i64, cx: &mut Context<Self>) -> AnyElement {
         let view = self.db_view.clone();
         let Some(path) = view.path.clone() else {
             return div().into_any_element();
         };
+        let path_vacuum = path.clone();
         let file_name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -1625,6 +1696,32 @@ impl CubeDeck {
                     .flex_none()
                     .child(
                         div()
+                            .id("db-vacuum")
+                            .px(px(7.))
+                            .py(px(2.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(rule())
+                            .bg(paper3())
+                            .font_family(MONO)
+                            .text_size(fs(8.))
+                            .text_color(navy())
+                            .cursor_pointer()
+                            .hover(|s| s.border_color(navy()))
+                            .child("Vacuum")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_modal(
+                                    Modal::ConfirmVacuum {
+                                        instance_id: inst_id,
+                                        path: path_vacuum.clone(),
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
+                        div()
                             .id("db-refresh")
                             .px(px(7.))
                             .py(px(2.))
@@ -1637,7 +1734,7 @@ impl CubeDeck {
                             .text_color(navy())
                             .cursor_pointer()
                             .hover(|s| s.border_color(navy()))
-                            .child("↻ Recargar")
+                            .child("↻")
                             .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
                                 this.db_view.refresh_tables();
                                 cx.notify();

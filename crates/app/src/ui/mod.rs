@@ -186,6 +186,7 @@ pub enum Modal {
     ConfirmStart { instance_id: i64, warnings: Vec<Warning> },
     ConfirmRestore { instance_id: i64, zip: PathBuf, name: String },
     ConfirmDeleteFile { instance_id: i64, path: PathBuf, is_dir: bool },
+    ConfirmVacuum { instance_id: i64, path: PathBuf },
     Prompt { title: String, hint: String, action: PromptAction },
     Search,
     PickInstanceToDuplicate,
@@ -393,6 +394,7 @@ pub struct CubeDeck {
     pub schedule_runs_open: bool,
     pub console_scroll: ScrollHandle,
     pub console_split: bool,
+    pub console_menu: bool,
     pub split_instance: Option<i64>,
     pub console_scroll2: ScrollHandle,
     pub history_idx: Option<usize>,
@@ -499,6 +501,7 @@ impl CubeDeck {
             schedule_runs_open: true,
             console_scroll: ScrollHandle::new(),
             console_split: false,
+            console_menu: false,
             split_instance: None,
             console_scroll2: ScrollHandle::new(),
             history_idx: None,
@@ -641,6 +644,7 @@ impl CubeDeck {
                     self.close_modal(cx);
                 } else {
                     self.focus_field = None;
+                    self.console_menu = false;
                 }
             }
             _ => {

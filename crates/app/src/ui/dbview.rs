@@ -207,6 +207,19 @@ pub fn load_table(
     Ok((columns, rows, total))
 }
 
+/// Compacta la base de datos con VACUUM (reescribe el archivo). Devuelve
+/// (tamaño antes, tamaño después) en bytes.
+pub fn vacuum_file(path: &Path) -> Result<(u64, u64), String> {
+    let before = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let conn = Connection::open(path).map_err(|e| e.to_string())?;
+    conn.busy_timeout(std::time::Duration::from_millis(200))
+        .map_err(|e| e.to_string())?;
+    conn.execute_batch("VACUUM").map_err(|e| e.to_string())?;
+    drop(conn);
+    let after = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    Ok((before, after))
+}
+
 /// Cabeceras y filas devueltas por una consulta de solo lectura.
 pub type QueryRows = (Vec<String>, Vec<Vec<String>>);
 
@@ -436,6 +449,35 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0], vec!["2", "silver", "240"]);
         assert!(table_structure(&conn, "rewards").unwrap().contains("CREATE TABLE rewards"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vacuum_reclaims_space_and_rejects_non_sqlite_files() {
+        let dir = std::env::temp_dir().join(format!("cubedeck_dbview_vac_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vac.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE blobs (data TEXT);").unwrap();
+            let big = "x".repeat(4000);
+            for _ in 0..200 {
+                conn.execute("INSERT INTO blobs VALUES (?1)", [&big]).unwrap();
+            }
+            conn.execute_batch("DELETE FROM blobs;").unwrap();
+        }
+        let before = std::fs::metadata(&path).unwrap().len();
+        let (b, a) = vacuum_file(&path).unwrap();
+        assert_eq!(b, before);
+        assert!(a < before, "vacuum should shrink the file: {a} vs {b}");
+        let conn = open_ro(&path).unwrap();
+        assert!(list_tables(&conn).unwrap().iter().any(|t| t.name == "blobs"));
+        drop(conn);
+
+        let bad = dir.join("not_a_db.txt");
+        std::fs::write(&bad, b"esto no es sqlite").unwrap();
+        assert!(vacuum_file(&bad).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
