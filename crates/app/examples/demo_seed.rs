@@ -14,6 +14,13 @@ fn main() {
     let jar = root.join("fake-paper.jar");
     fs::write(&jar, b"fake jar for demo").expect("jar");
 
+    let pid = state
+        .create_project("aurora-network", "Proxy Velocity con dos backends Paper y Fabric enlazados.")
+        .expect("project");
+    let _pid2 = state
+        .create_project("skyblock-lab", "Servidor de islas y una copia limpia para probar cambios.")
+        .expect("project 2");
+
     let req = NewInstanceRequest {
         name: "paper-1".into(),
         kind: "paper".into(),
@@ -21,7 +28,7 @@ fn main() {
         build: None,
         memory_mb: 2048,
         port: 25566,
-        project_id: None,
+        project_id: Some(pid),
         accept_eula: true,
         own_jar: Some(jar.clone()),
         flags: Some("-XX:+UseG1GC -XX:MaxGCPauseMillis=100".into()),
@@ -36,7 +43,7 @@ fn main() {
         build: None,
         memory_mb: 1024,
         port: 25565,
-        project_id: None,
+        project_id: Some(pid),
         accept_eula: true,
         own_jar: Some(jar.clone()),
         flags: Some("-XX:+UseG1GC".into()),
