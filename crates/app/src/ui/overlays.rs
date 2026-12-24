@@ -167,19 +167,6 @@ impl CubeDeck {
         Some(card)
     }
 
-    fn modal_shell(&self, width: f32) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .w(px(width))
-            .max_h(px(780.))
-            .bg(paper())
-            .border_1()
-            .border_color(rule())
-            .rounded(px(8.))
-            .overflow_hidden()
-    }
-
     fn modal_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let name_input = self.render_input(Field::NewProjectName, "aurora-network", 0., false, cx);
         let desc_input = self.render_input(Field::NewProjectDesc, "Descripción corta del proyecto", 0., false, cx);

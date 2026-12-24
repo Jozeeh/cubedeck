@@ -1066,7 +1066,7 @@ impl CubeDeck {
             .into_any_element()
     }
 
-    fn project_activity_view(&mut self, pid: i64, instances: &[model::Instance], cx: &mut Context<Self>) -> AnyElement {
+    fn project_activity_view(&mut self, _pid: i64, instances: &[model::Instance], cx: &mut Context<Self>) -> AnyElement {
         let _ = cx;
         let ids: Vec<i64> = instances.iter().map(|i| i.id).collect();
         let rows: Vec<Div> = self

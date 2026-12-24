@@ -434,9 +434,24 @@ impl CubeDeck {
         cx.notify();
     }
 
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
         let ctrl = ks.modifiers.control || ks.modifiers.platform;
+        if ctrl && ks.key.eq_ignore_ascii_case("k") {
+            self.open_modal(Modal::Search, window, cx);
+            return;
+        }
+        if ctrl && self.modal.is_none() {
+            if let Some(digit) = ks.key.chars().next().and_then(|c| c.to_digit(10)) {
+                let idx = digit.saturating_sub(1) as usize;
+                if let Some(tab) = self.tabs.get(idx).copied() {
+                    self.activate_tab(tab, cx);
+                    window.focus(&self.focus, cx);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         let Some(field) = self.focus_field.clone() else {
             return;
         };
@@ -472,7 +487,7 @@ impl CubeDeck {
                 if multiline {
                     self.input_mut(&field).insert('\n');
                 } else {
-                    self.submit_field(&field, _window, cx);
+                    self.submit_field(&field, window, cx);
                 }
             }
             "tab" => {
@@ -822,7 +837,7 @@ impl CubeDeck {
         }
     }
 
-    pub fn stop_instance(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn stop_instance(&mut self, id: i64, _window: &mut Window, cx: &mut Context<Self>) {
         if self.state.stop_instance(id, false) {
             self.state.toast_ok(format!("Deteniendo {}…", self.instance_name(id)));
         }
@@ -1011,7 +1026,7 @@ impl CubeDeck {
         }
     }
 
-    pub fn view_title_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub fn view_title_bar(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let crumb = self.crumb();
         let search = div()
             .id("search-box")

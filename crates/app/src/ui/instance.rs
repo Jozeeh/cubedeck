@@ -1112,11 +1112,6 @@ impl CubeDeck {
         cx.notify();
     }
 
-    fn current_files_dir(&self, fallback: PathBuf) -> PathBuf {
-        let _ = fallback;
-        fallback
-    }
-
     // -----------------------------------------------------------------
     // Plugins
     // -----------------------------------------------------------------
