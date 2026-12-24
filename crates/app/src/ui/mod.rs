@@ -213,6 +213,11 @@ pub enum Field {
     WizardMemory,
     WizardFlags,
     WizardJava,
+    LaunchJava,
+    LaunchFlags,
+    LaunchMemory,
+    LaunchPort,
+    LaunchMaxPlayers,
     NewProjectName,
     NewProjectDesc,
     ProjectName,
@@ -354,6 +359,8 @@ pub struct CubeDeck {
     pub schedule_error: Option<String>,
     pub console_scroll: ScrollHandle,
     pub gate_error: Option<String>,
+    pub launch_for: Option<i64>,
+    pub launch_online_mode: bool,
     restore_size: Option<(f32, f32)>,
     close_hook: bool,
     allow_close: bool,
@@ -397,6 +404,11 @@ impl CubeDeck {
         inputs.insert(Field::WizardMemory, InputBuf::new(state.board.settings.default_memory_mb.to_string()));
         inputs.insert(Field::WizardFlags, InputBuf::new(state.board.settings.default_flags.clone()));
         inputs.insert(Field::WizardJava, InputBuf::new(state.board.settings.default_java.clone()));
+        inputs.insert(Field::LaunchJava, InputBuf::default());
+        inputs.insert(Field::LaunchFlags, InputBuf::default());
+        inputs.insert(Field::LaunchMemory, InputBuf::default());
+        inputs.insert(Field::LaunchPort, InputBuf::default());
+        inputs.insert(Field::LaunchMaxPlayers, InputBuf::default());
         inputs.insert(Field::ScheduleHour, InputBuf::new("04"));
         inputs.insert(Field::ScheduleMinute, InputBuf::new("00"));
         {
@@ -433,6 +445,8 @@ impl CubeDeck {
             schedule_error: None,
             console_scroll: ScrollHandle::new(),
             gate_error: None,
+            launch_for: None,
+            launch_online_mode: true,
             restore_size: None,
             close_hook: false,
             allow_close: false,
@@ -846,6 +860,7 @@ impl CubeDeck {
         }
         self.active_instance = Some(id);
         self.files_rel = String::new();
+        self.launch_for = None;
         if !self.tabs.contains(&Tab::Instance(id)) {
             self.tabs.push(Tab::Instance(id));
         }
