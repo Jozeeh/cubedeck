@@ -282,8 +282,13 @@ impl CubeDeck {
         out
     }
 
-    fn editor_line(text: &str, error_line: Option<usize>, line_no: usize) -> Div {
-        let row = div()
+    fn editor_line(
+        text: &str,
+        error_line: Option<usize>,
+        line_no: usize,
+        note: Option<(gpui::Rgba, String)>,
+    ) -> Div {
+        let mut row = div()
             .flex()
             .items_start()
             .font_family(MONO)
@@ -293,34 +298,41 @@ impl CubeDeck {
         let is_comment = trimmed.starts_with('#') || trimmed.starts_with('!');
         let lead_spaces = text.len() - trimmed.len();
         if is_comment {
-            return row
+            row = row
                 .child(div().flex_none().w(px(30.)).pr(px(8.)).text_color(mute()).child(format!("{line_no:02}")))
                 .child(div().flex_none().text_color(mute()).child(format!("{}{}", " ".repeat(lead_spaces), trimmed)));
-        }
-        // Separa clave y valor en YAML/TOML/properties.
-        let mut sep_at: Option<(usize, char)> = None;
-        for (i, ch) in text.char_indices() {
-            if ch == ':' || ch == '=' {
-                sep_at = Some((i, ch));
-                break;
+        } else {
+            // Separa clave y valor en YAML/TOML/properties.
+            let mut sep_at: Option<(usize, char)> = None;
+            for (i, ch) in text.char_indices() {
+                if ch == ':' || ch == '=' {
+                    sep_at = Some((i, ch));
+                    break;
+                }
+            }
+            if let Some((idx, _)) = sep_at {
+                let key = text[..idx].to_string();
+                let rest = text[idx..].to_string();
+                row = row
+                    .child(div().flex_none().w(px(30.)).pr(px(8.)).text_color(mute()).child(format!("{line_no:02}")))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(if error_line == Some(line_no) { red() } else { navy() })
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(key),
+                    )
+                    .child(div().text_color(ink_soft()).child(rest))
+            } else {
+                row = row
+                    .child(div().flex_none().w(px(30.)).pr(px(8.)).text_color(mute()).child(format!("{line_no:02}")))
+                    .child(div().text_color(ink_soft()).child(if text.is_empty() { " ".to_string() } else { text.to_string() }))
             }
         }
-        if let Some((idx, _)) = sep_at {
-            let key = text[..idx].to_string();
-            let rest = text[idx..].to_string();
-            row.child(div().flex_none().w(px(30.)).pr(px(8.)).text_color(mute()).child(format!("{line_no:02}")))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(if error_line == Some(line_no) { red() } else { navy() })
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(key),
-                )
-                .child(div().text_color(ink_soft()).child(rest))
-        } else {
-            row.child(div().flex_none().w(px(30.)).pr(px(8.)).text_color(mute()).child(format!("{line_no:02}")))
-                .child(div().text_color(ink_soft()).child(if text.is_empty() { " ".to_string() } else { text.to_string() }))
+        if let Some((color, label)) = note {
+            row = row.child(div().flex_none().pl(px(14.)).text_color(color).child(label));
         }
+        row
     }
 
     pub fn view_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -530,6 +542,15 @@ impl CubeDeck {
             text[..c].matches('\n').count()
         };
         let caret_visible = self.focus_field == Some(Field::Editor) && self.caret_on;
+        let diags = diagnostics(format, &text, validation.as_ref());
+        let (err_count, warn_count) = diagnostic_counts(&diags);
+        let mut inline_notes: std::collections::HashMap<usize, (gpui::Rgba, String)> =
+            std::collections::HashMap::new();
+        for d in &diags {
+            if let (Some(l), Some(note)) = (d.line, d.inline.as_ref()) {
+                inline_notes.entry(l).or_insert((severity_color(d.severity), note.clone()));
+            }
+        }
         let fold_map = fold_ranges(&lines);
         let mut folded_count = 0usize;
         let mut line_els: Vec<Div> = Vec::new();
@@ -562,7 +583,8 @@ impl CubeDeck {
             } else {
                 div().flex_none().w(px(18.)).into_any_element()
             };
-            let mut el = Self::editor_line(lines[i], error_line, i + 1);
+            let note = inline_notes.get(&(i + 1)).cloned();
+            let mut el = Self::editor_line(lines[i], error_line, i + 1, note);
             el = el.text_size(fs(font_size));
             el = el.flex_1().min_w(px(0.));
             if i == cursor_line && caret_visible && !is_collapsed {
@@ -647,49 +669,21 @@ impl CubeDeck {
                         } else {
                             String::new()
                         };
+                        let counts_part = if err_count > 0 || warn_count > 0 {
+                            format!("{err_count} ERROR · {warn_count} AVISO · ")
+                        } else {
+                            String::new()
+                        };
                         format!(
-                            "{line_count} líneas · {keys_label} claves{fold_part} · Ctrl+S guarda · Ctrl+V pega"
+                            "{counts_part}{line_count} líneas · {keys_label} claves{fold_part} · Ctrl+S guarda · Ctrl+V pega"
                         )
                     })
                     .child(format!("cursor: byte {}", self.inputs.get(&Field::Editor).map(|b| b.cursor).unwrap_or(0))),
             );
 
-        // Panel de validación
-        let (badge, box_el): (Div, Div) = match &validation {
-            Some(Ok(keys)) => (
-                pill("VÁLIDO", ok_bg(), navy()),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .w_full()
-                    .p(px(10.))
-                    .rounded(px(4.))
-                    .bg(ok_bg())
-                    .border_1()
-                    .border_color(navy())
-                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(navy()).child(format!("✓ {keys} claves · sin errores de sintaxis")))
-                    .child(div().text_size(fs(9.)).text_color(ink_soft()).child("El archivo se puede guardar. Al guardar se escribe en disco y se registra el evento.")),
-            ),
-            Some(Err(e)) => (
-                pill("1 ERROR", err_bg(), red()),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .w_full()
-                    .p(px(10.))
-                    .rounded(px(4.))
-                    .bg(err_bg())
-                    .border_1()
-                    .border_color(red())
-                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(red()).child(match e.line {
-                        Some(l) => format!("línea {l}: {}", e.message),
-                        None => e.message.clone(),
-                    }))
-                    .child(div().text_size(fs(9.)).text_color(ink_soft()).child("Guardar está bloqueado hasta corregir el error: no se escribe nada en disco.")),
-            ),
-            None => (
+        // Panel de validación: error de sintaxis + reglas estructurales por línea.
+        let (badge, box_el): (Div, Div) = if validation.is_none() {
+            (
                 pill("SIN VALIDAR", warn_bg(), amber()),
                 div()
                     .flex()
@@ -703,7 +697,101 @@ impl CubeDeck {
                     .border_color(rule())
                     .child(div().font_family(MONO).text_size(fs(8.5)).text_color(ink_soft()).child("Validación en vivo desactivada"))
                     .child(div().text_size(fs(9.)).text_color(mute()).child("El archivo se validará al guardar (Ctrl+S). Si hay un error, se mostrará aquí y no se escribirá nada.")),
-            ),
+            )
+        } else {
+            let badge = if err_count > 0 {
+                pill(
+                    format!(
+                        "{err_count} {} · {warn_count} {}",
+                        if err_count == 1 { "ERROR" } else { "ERRORES" },
+                        if warn_count == 1 { "AVISO" } else { "AVISOS" }
+                    ),
+                    err_bg(),
+                    red(),
+                )
+            } else if warn_count > 0 {
+                pill(
+                    format!("VÁLIDO · {warn_count} {}", if warn_count == 1 { "AVISO" } else { "AVISOS" }),
+                    warn_bg(),
+                    amber(),
+                )
+            } else {
+                pill("VÁLIDO", ok_bg(), navy())
+            };
+            let cards: Vec<AnyElement> = if diags.is_empty() {
+                let keys = validation
+                    .as_ref()
+                    .and_then(|v| v.as_ref().ok())
+                    .copied()
+                    .unwrap_or(0);
+                vec![div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .w_full()
+                    .p(px(10.))
+                    .rounded(px(4.))
+                    .bg(ok_bg())
+                    .border_1()
+                    .border_color(navy())
+                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(navy()).child(format!("✓ {keys} claves · sin problemas")))
+                    .child(div().text_size(fs(9.)).text_color(ink_soft()).child("El archivo se puede guardar sin errores de sintaxis."))
+                    .into_any_element()]
+            } else {
+                diags
+                    .iter()
+                    .take(6)
+                    .map(|d| {
+                        let (bgc, bdc, fgc, icon) = match d.severity {
+                            DiagSeverity::Error => (err_bg(), red(), red(), "○"),
+                            DiagSeverity::Warn => (warn_bg(), amber(), amber(), "⚠"),
+                            DiagSeverity::Ok => (paper3(), navy(), navy(), "✓"),
+                        };
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .w_full()
+                            .p(px(9.))
+                            .rounded(px(4.))
+                            .bg(bgc)
+                            .border_1()
+                            .border_color(bdc)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_start()
+                                    .gap_1()
+                                    .font_family(MONO)
+                                    .text_size(fs(8.5))
+                                    .text_color(fgc)
+                                    .child(div().flex_none().child(icon))
+                                    .child(div().flex_1().min_w(px(0.)).child(d.title.clone())),
+                            )
+                            .child(div().text_size(fs(9.)).text_color(ink_soft()).child(d.detail.clone()))
+                            .into_any_element()
+                    })
+                    .collect()
+            };
+            let mut col = div().flex().flex_col().gap_2().w_full().children(cards);
+            if err_count > 0 {
+                col = col.child(
+                    div()
+                        .px(px(2.))
+                        .text_size(fs(8.5))
+                        .text_color(mute())
+                        .child("Guardar está bloqueado hasta corregir el error de sintaxis."),
+                );
+            } else {
+                col = col.child(
+                    div()
+                        .px(px(2.))
+                        .text_size(fs(8.5))
+                        .text_color(mute())
+                        .child("Al guardar se escribe en disco y se registra el evento."),
+                );
+            }
+            (badge, col)
         };
         let reload_path = path.clone();
         let schema = schema_fields(format, &text);
@@ -830,6 +918,280 @@ impl CubeDeck {
             ));
 
         div().flex().flex_row().flex_1().min_h(px(0.)).w_full().child(left).child(center).child(right)
+    }
+}
+
+/// Gravedad de un diagnóstico del editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DiagSeverity {
+    Error,
+    Warn,
+    Ok,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Diagnostic {
+    /// Línea 1-based a la que apunta el diagnóstico.
+    pub line: Option<usize>,
+    pub severity: DiagSeverity,
+    pub title: String,
+    pub detail: String,
+    /// Anotación corta que se pinta a la derecha de la línea.
+    pub inline: Option<String>,
+}
+
+pub(crate) fn severity_color(severity: DiagSeverity) -> gpui::Rgba {
+    match severity {
+        DiagSeverity::Error => red(),
+        DiagSeverity::Warn => amber(),
+        DiagSeverity::Ok => navy(),
+    }
+}
+
+/// Cuenta (errores, avisos) de una lista de diagnósticos.
+pub(crate) fn diagnostic_counts(diags: &[Diagnostic]) -> (usize, usize) {
+    let errors = diags
+        .iter()
+        .filter(|d| d.severity == DiagSeverity::Error)
+        .count();
+    let warns = diags
+        .iter()
+        .filter(|d| d.severity == DiagSeverity::Warn)
+        .count();
+    (errors, warns)
+}
+
+/// Diagnósticos del documento: el error de sintaxis de `cfg` (si lo hay) y
+/// reglas estructurales por formato que no bloquean el guardado.
+pub(crate) fn diagnostics(
+    format: cfg::Format,
+    text: &str,
+    parse: Option<&Result<usize, cfg::ConfigError>>,
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let Some(parse) = parse else {
+        return out;
+    };
+    if let Err(e) = parse {
+        out.push(Diagnostic {
+            line: e.line,
+            severity: DiagSeverity::Error,
+            title: match e.line {
+                Some(l) => format!("línea {l} · error de sintaxis"),
+                None => "error de sintaxis".to_string(),
+            },
+            detail: format!(
+                "{} Corrige la sintaxis: guardar está bloqueado hasta entonces.",
+                e.message
+            ),
+            inline: Some("← error de sintaxis".to_string()),
+        });
+        return out;
+    }
+    match format {
+        cfg::Format::Yaml | cfg::Format::Yml => yaml_rules(text, &mut out),
+        cfg::Format::Properties => properties_rules(text, &mut out),
+        _ => {}
+    }
+    out
+}
+
+fn is_quoted_int(raw: &str) -> Option<i64> {
+    let quoted = (raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2)
+        || (raw.starts_with('\'') && raw.ends_with('\'') && raw.len() >= 2);
+    if !quoted {
+        return None;
+    }
+    let inner = &raw[1..raw.len() - 1];
+    if inner.is_empty() {
+        return None;
+    }
+    inner.parse::<i64>().ok()
+}
+
+fn yaml_rules(text: &str, out: &mut Vec<Diagnostic>) {
+    let mut levels: Vec<usize> = Vec::new();
+    let mut seen: std::collections::HashMap<(usize, String), usize> = std::collections::HashMap::new();
+    for (idx, raw_line) in text.split('\n').enumerate() {
+        let line_no = idx + 1;
+        let line = raw_line.trim_end_matches('\r');
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let lead: String = line.chars().take_while(|c| *c == ' ' || *c == '\t').collect();
+        if lead.contains('\t') {
+            out.push(Diagnostic {
+                line: Some(line_no),
+                severity: DiagSeverity::Error,
+                title: format!("línea {line_no} · tabulador en la indentación"),
+                detail: "YAML no admite tabuladores para indentar; usa espacios (dos por nivel).".into(),
+                inline: Some("← tabulador".into()),
+            });
+            continue;
+        }
+        let indent = lead.len();
+        let is_item = trimmed.starts_with("- ") || trimmed == "-";
+        while levels.last().map(|l| *l > indent).unwrap_or(false) {
+            levels.pop();
+        }
+        if let Some(&parent) = levels.last() {
+            if indent > parent && indent - parent > 2 && !is_item {
+                out.push(Diagnostic {
+                    line: Some(line_no),
+                    severity: DiagSeverity::Warn,
+                    title: format!("línea {line_no} · indentación inesperada"),
+                    detail: format!(
+                        "La línea salta {} espacios respecto al bloque anterior; usa dos por nivel.",
+                        indent - parent
+                    ),
+                    inline: Some("← indentación inesperada".into()),
+                });
+            }
+        } else if indent > 0 {
+            out.push(Diagnostic {
+                line: Some(line_no),
+                severity: DiagSeverity::Warn,
+                title: format!("línea {line_no} · indentación inesperada"),
+                detail: "La primera clave del documento no debería estar indentada.".into(),
+                inline: Some("← indentación inesperada".into()),
+            });
+        }
+        if levels.last() != Some(&indent) {
+            levels.push(indent);
+        }
+        // Separa clave y valor (fuera de comillas simples).
+        let mut sep: Option<usize> = None;
+        let mut in_single = false;
+        for (i, ch) in trimmed.char_indices() {
+            if ch == '\'' {
+                in_single = !in_single;
+            }
+            if ch == ':' && !in_single {
+                sep = Some(i);
+                break;
+            }
+        }
+        let Some(colon) = sep else {
+            continue;
+        };
+        let key = trimmed[..colon].trim();
+        if key.is_empty() || key.starts_with('-') {
+            continue;
+        }
+        let after = &trimmed[colon + 1..];
+        if let Some(prev) = seen.insert((indent, key.to_string()), line_no) {
+            out.push(Diagnostic {
+                line: Some(line_no),
+                severity: DiagSeverity::Warn,
+                title: format!("línea {line_no} · «{key}» está duplicada"),
+                detail: format!("«{key}» ya aparece en la línea {prev} al mismo nivel; la última definición es la que cuenta."),
+                inline: Some("← clave duplicada".into()),
+            });
+        }
+        if after.is_empty() {
+            continue;
+        }
+        if !after.starts_with(' ') && !after.starts_with('\t') {
+            out.push(Diagnostic {
+                line: Some(line_no),
+                severity: DiagSeverity::Warn,
+                title: format!("línea {line_no} · falta un espacio tras «:»"),
+                detail: format!("Escribe «{key}: {}» con un espacio después de los dos puntos.", after.trim()),
+                inline: Some("← añade un espacio tras «:»".into()),
+            });
+        }
+        let value_full = after.trim();
+        let value = match value_full.find(" #") {
+            Some(p) if !value_full.starts_with('"') && !value_full.starts_with('\'') => value_full[..p].trim(),
+            _ => value_full,
+        };
+        if let Some(n) = is_quoted_int(value) {
+            out.push(Diagnostic {
+                line: Some(line_no),
+                severity: DiagSeverity::Warn,
+                title: format!("línea {line_no} · «{key}» es texto, no número"),
+                detail: format!(
+                    "El valor «{n}» va entre comillas: es un texto y puede romper sumas o comparaciones. Quita las comillas si es un entero."
+                ),
+                inline: Some("← número entrecomillado".into()),
+            });
+        }
+        let lower_key = key.to_ascii_lowercase();
+        let last_seg = lower_key.rsplit('.').next().unwrap_or(&lower_key);
+        let looks_like_path = last_seg == "path"
+            || last_seg == "dir"
+            || last_seg.ends_with("path")
+            || last_seg == "ruta"
+            || last_seg == "carpeta"
+            || last_seg == "directory"
+            || last_seg == "folder"
+            || last_seg == "backup";
+        let unquoted = value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+            .unwrap_or(value);
+        if looks_like_path
+            && !unquoted.is_empty()
+            && !unquoted.starts_with('/')
+            && !unquoted.starts_with('\\')
+            && !unquoted.starts_with('~')
+            && !unquoted.starts_with("http://")
+            && !unquoted.starts_with("https://")
+            && !(unquoted.len() >= 2 && unquoted.as_bytes()[1] == b':')
+            && !unquoted.contains("://")
+        {
+            out.push(Diagnostic {
+                line: Some(line_no),
+                severity: DiagSeverity::Ok,
+                title: format!("línea {line_no} · ruta relativa"),
+                detail: format!("«{unquoted}» se resolverá dentro de la carpeta de la instancia."),
+                inline: None,
+            });
+        }
+    }
+}
+
+fn properties_rules(text: &str, out: &mut Vec<Diagnostic>) {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (idx, raw_line) in text.split('\n').enumerate() {
+        let line_no = idx + 1;
+        let trimmed = raw_line.trim().trim_end_matches('\r').trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+            continue;
+        }
+        let sep = trimmed.find(|c| c == '=' || c == ':');
+        let Some(sep) = sep else {
+            out.push(Diagnostic {
+                line: Some(line_no),
+                severity: DiagSeverity::Warn,
+                title: format!("línea {line_no} · sin «clave=valor»"),
+                detail: "La línea no tiene separador: se ignorará al leer el archivo.".into(),
+                inline: Some("← sin «=»".into()),
+            });
+            continue;
+        };
+        let key = trimmed[..sep].trim();
+        if key.is_empty() {
+            out.push(Diagnostic {
+                line: Some(line_no),
+                severity: DiagSeverity::Warn,
+                title: format!("línea {line_no} · falta el nombre de la clave"),
+                detail: "Escribe la clave antes de «=».".into(),
+                inline: Some("← falta la clave".into()),
+            });
+            continue;
+        }
+        if let Some(prev) = seen.insert(key.to_string(), line_no) {
+            out.push(Diagnostic {
+                line: Some(line_no),
+                severity: DiagSeverity::Warn,
+                title: format!("línea {line_no} · «{key}» está duplicada"),
+                detail: format!("«{key}» ya aparece en la línea {prev}; la última definición es la que cuenta."),
+                inline: Some("← clave duplicada".into()),
+            });
+        }
     }
 }
 
@@ -1064,5 +1426,57 @@ mod schema_tests {
 
         let props = schema_fields(cfg::Format::Properties, "motd=Hola\nserver-port=25565\n");
         assert_eq!(props, vec![("motd".into(), "Hola".into()), ("server-port".into(), "25565".into())]);
+    }
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn syntax_error_becomes_single_error_with_line() {
+        let err: Result<usize, cfg::ConfigError> = Err(cfg::ConfigError::new(Some(7), "bad flow"));
+        let diags = diagnostics(cfg::Format::Yaml, "a: 1", Some(&err));
+        assert_eq!(diags.len(), 1);
+        assert_eq!(diags[0].severity, DiagSeverity::Error);
+        assert_eq!(diags[0].line, Some(7));
+        assert!(diags[0].title.contains("línea 7"));
+        assert_eq!(diagnostic_counts(&diags), (1, 0));
+    }
+
+    #[test]
+    fn yaml_rules_flag_spacing_quoted_numbers_duplicates_and_indent() {
+        let text = "rewards:\n  cooldown:\"90s\"\n  tiers:\n    silver: \"240\"\n    silver: 10\n        deep: true\n\tserver-port: 25565\n";
+        let ok: Result<usize, cfg::ConfigError> = Ok(6);
+        let diags = diagnostics(cfg::Format::Yaml, text, Some(&ok));
+        let find = |line: usize| diags.iter().filter(|d| d.line == Some(line)).collect::<Vec<_>>();
+        assert!(find(2).iter().any(|d| d.title.contains("falta un espacio")));
+        assert!(find(4).iter().any(|d| d.title.contains("texto, no número") && d.severity == DiagSeverity::Warn));
+        assert!(find(5).iter().any(|d| d.title.contains("duplicada")));
+        assert!(find(6).iter().any(|d| d.title.contains("indentación inesperada")));
+        assert!(find(7).iter().any(|d| d.severity == DiagSeverity::Error && d.title.contains("tabulador")));
+        let (errors, warns) = diagnostic_counts(&diags);
+        assert_eq!(errors, 1);
+        assert!(warns >= 4);
+    }
+
+    #[test]
+    fn yaml_relative_path_is_reported_as_ok_hint() {
+        let text = "storage:\n  path: \"plugins/AuroraCore/data.db\"\n  backups: /var/backups\n";
+        let ok: Result<usize, cfg::ConfigError> = Ok(2);
+        let diags = diagnostics(cfg::Format::Yaml, text, Some(&ok));
+        let hints: Vec<&Diagnostic> = diags.iter().filter(|d| d.severity == DiagSeverity::Ok).collect();
+        assert!(hints.iter().any(|d| d.line == Some(2) && d.detail.contains("plugins/AuroraCore/data.db")));
+        assert!(!hints.iter().any(|d| d.line == Some(3)));
+    }
+
+    #[test]
+    fn properties_rules_flag_missing_separator_and_duplicates() {
+        let text = "motd=Hola\nbasura\nmotd=Otra\n# comentario\n";
+        let ok: Result<usize, cfg::ConfigError> = Ok(2);
+        let diags = diagnostics(cfg::Format::Properties, text, Some(&ok));
+        assert!(diags.iter().any(|d| d.line == Some(2) && d.title.contains("sin «clave=valor»")));
+        assert!(diags.iter().any(|d| d.line == Some(3) && d.title.contains("duplicada")));
+        assert_eq!(diagnostic_counts(&diags), (0, 2));
     }
 }
