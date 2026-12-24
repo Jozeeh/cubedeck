@@ -477,6 +477,283 @@ impl CubeDeck {
             })
             .collect();
 
+        // Franja inferior (Pencil 02): plugins del proyecto, consolas unificadas y alta rápida.
+        let root = self.state.root.clone().unwrap_or_default();
+        let suffix = self.state.board.settings.disable_suffix_plugin.clone();
+        let lib_jars = self
+            .state
+            .board
+            .find_project(pid)
+            .cloned()
+            .map(|p| {
+                let dir = self.project_library_dir(&p);
+                jars::list_jars(&dir, &suffix).unwrap_or_default()
+            })
+            .unwrap_or_default();
+        let lib_count = lib_jars.len();
+        let plugin_rows: Vec<AnyElement> = lib_jars
+            .iter()
+            .take(6)
+            .map(|jar| {
+                let canonical = jars::base_name(&jar.file_name, &suffix);
+                let using = instances
+                    .iter()
+                    .filter(|inst| {
+                        let dir = jars::plugins_dir(&ops::resolve_dir(&root, &inst.dir));
+                        jars::list_jars(&dir, &suffix)
+                            .unwrap_or_default()
+                            .iter()
+                            .any(|f| jars::base_name(&f.file_name, &suffix) == canonical)
+                    })
+                    .count();
+                let status = if instances.is_empty() {
+                    "sin instancias".to_string()
+                } else if using == instances.len() {
+                    format!("{using} instancias · al día")
+                } else {
+                    format!("{using} de {} instancias", instances.len())
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .py(px(5.))
+                    .child(dot(if jar.active { navy() } else { rule() }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .font_family(MONO)
+                            .text_size(fs(8.5))
+                            .text_color(ink())
+                            .child(jar.file_name.clone()),
+                    )
+                    .child(div().font_family(MONO).text_size(fs(7.5)).text_color(mute()).child(status))
+                    .into_any_element()
+            })
+            .collect();
+        let plugins_card = card_pad()
+            .flex_1()
+            .min_w(px(220.))
+            .h_full()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(label_section("PLUGINS DEL PROYECTO"))
+                    .child(
+                        div()
+                            .id("proj-lower-plugins")
+                            .font_family(MONO)
+                            .text_size(fs(8.))
+                            .text_color(navy())
+                            .cursor_pointer()
+                            .child("gestionar")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                                this.project_sub = ProjectSub::Plugins;
+                                this.sync_project_plugins(pid, cx);
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .font_family(DISPLAY)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(fs(11.))
+                    .text_color(ink())
+                    .child(format!("{lib_count} {} en la biblioteca", if lib_count == 1 { "jar" } else { "jars" })),
+            )
+            .when(plugin_rows.is_empty(), |d| {
+                d.child(div().text_size(fs(9.)).text_color(mute()).child("Sin jars en la biblioteca del proyecto. Añádelos desde Plugins."))
+            })
+            .children(plugin_rows)
+            .child(div().flex_1())
+            .child(
+                div()
+                    .font_family(MONO)
+                    .text_size(fs(7.5))
+                    .text_color(mute())
+                    .child("Se sincronizan por instancia al desplegar."),
+            );
+
+        let inst_ids: Vec<i64> = instances.iter().map(|i| i.id).collect();
+        let console_active = instances
+            .iter()
+            .filter(|i| self.state.running.contains_key(&i.id) || i.state == State::Running)
+            .count();
+        let mut recent: Vec<&crate::state::LogLine> = self
+            .state
+            .log
+            .iter()
+            .filter(|l| l.instance_id.map(|id| inst_ids.contains(&id)).unwrap_or(false))
+            .rev()
+            .take(14)
+            .collect();
+        recent.reverse();
+        let console_rows: Vec<AnyElement> = recent
+            .iter()
+            .map(|l| {
+                let origin = l
+                    .instance_id
+                    .and_then(|id| self.state.board.find_instance(id))
+                    .map(|i| i.name.clone())
+                    .unwrap_or_else(|| "—".into());
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .w_full()
+                    .font_family(MONO)
+                    .text_size(fs(8.))
+                    .child(div().flex_none().text_color(console_dim()).child(format!("[{origin}]")))
+                    .child(div().flex_none().text_color(console_dim()).child(l.stamp.clone()))
+                    .child(div().flex_none().text_color(level_color(l.level)).child(l.level.label()))
+                    .child(div().flex_1().min_w(px(0.)).text_color(console_ink()).child(l.message.clone()))
+                    .into_any_element()
+            })
+            .collect();
+        let console_card = div()
+            .id("proj-lower-console")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(280.))
+            .h_full()
+            .rounded(px(4.))
+            .bg(console_bg())
+            .border_1()
+            .border_color(console_rule())
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_none()
+                    .h(px(30.))
+                    .px(px(12.))
+                    .bg(console_head())
+                    .border_b_1()
+                    .border_color(console_rule())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(dot(if console_active > 0 { console_ok() } else { console_dim() }))
+                            .child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(fs(8.))
+                                    .text_color(console_ink())
+                                    .child(format!("consolas unificadas · {console_active} activas")),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("proj-lower-open-consoles")
+                            .font_family(MONO)
+                            .text_size(fs(8.))
+                            .text_color(console_info())
+                            .cursor_pointer()
+                            .child("abrir pestaña")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                this.project_sub = ProjectSub::Consolas;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(console_rows.is_empty(), |d| {
+                d.child(
+                    div()
+                        .p(px(12.))
+                        .font_family(MONO)
+                        .text_size(fs(8.))
+                        .text_color(console_dim())
+                        .child("Sin líneas todavía: arranca una instancia para ver su consola aquí."),
+                )
+            })
+            .child(
+                div()
+                    .id("proj-lower-console-lines")
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .flex_1()
+                    .min_h(px(0.))
+                    .p(px(12.))
+                    .overflow_y_scroll()
+                    .children(console_rows),
+            );
+
+        let new_card = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .flex_none()
+            .w(px(200.))
+            .h_full()
+            .p(px(14.))
+            .rounded(px(4.))
+            .border_1()
+            .border_dashed()
+            .border_color(rule())
+            .bg(paper2())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(26.))
+                    .h(px(26.))
+                    .rounded(px(13.))
+                    .border_1()
+                    .border_color(navy())
+                    .text_color(navy())
+                    .text_size(fs(13.))
+                    .child("+"),
+            )
+            .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(fs(11.)).text_color(ink()).child("Añadir instancia"))
+            .child(div().text_size(fs(8.5)).text_color(mute()).child("dentro de esta carpeta"))
+            .child(
+                div()
+                    .id("proj-lower-new-instance")
+                    .mt(px(4.))
+                    .px(px(12.))
+                    .py(px(5.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rule())
+                    .bg(paper3())
+                    .text_size(fs(9.))
+                    .text_color(ink())
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(navy()))
+                    .child("Crear instancia")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.start_new_wizard();
+                        this.open_modal(Modal::Wizard, window, cx);
+                    })),
+            );
+
+        let lower = div()
+            .flex()
+            .items_stretch()
+            .gap_3()
+            .w_full()
+            .h(px(248.))
+            .child(plugins_card)
+            .child(console_card)
+            .child(new_card);
+
         let mut col = div().flex().flex_col().gap_3().w_full();
         if cards.is_empty() {
             col = col.child(
@@ -497,6 +774,7 @@ impl CubeDeck {
         } else {
             col = col.child(div().flex().flex_row().flex_wrap().gap_3().items_start().children(cards));
         }
+        col = col.child(lower);
         col.into_any_element()
     }
 
