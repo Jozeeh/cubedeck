@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui::{div, px, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
+use gpui::{div, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
 
 use super::*;
 use crate::theme::*;

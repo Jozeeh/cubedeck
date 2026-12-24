@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui::{div, px, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
+use gpui::{div, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
 
 use super::home::provider_label;
 use super::widgets::*;

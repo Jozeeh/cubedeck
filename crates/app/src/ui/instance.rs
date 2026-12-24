@@ -7,7 +7,7 @@ use std::process::Command;
 
 use chrono::{Local, TimeZone};
 use gpui::prelude::*;
-use gpui::{div, px, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
+use gpui::{div, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
 
 use super::home::{kind_version, provider_label};
 use super::project::level_color;

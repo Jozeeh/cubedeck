@@ -4,7 +4,7 @@ use std::fs;
 
 use chrono::{Local, TimeZone};
 use gpui::prelude::*;
-use gpui::{div, px, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
+use gpui::{div, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
 
 use super::widgets::*;
 use crate::state::stamp_for;

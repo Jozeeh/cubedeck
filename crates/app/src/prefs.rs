@@ -3,13 +3,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
     pub root: Option<String>,
     pub java: Option<String>,
     pub deploy_targets: Vec<String>,
     pub console_autoscroll: bool,
     pub editor_font_size: u32,
+    pub ui_scale: f32,
 }
 
 impl Default for Prefs {
@@ -20,8 +21,20 @@ impl Default for Prefs {
             deploy_targets: Vec::new(),
             console_autoscroll: true,
             editor_font_size: 13,
+            ui_scale: 1.0,
         }
     }
+}
+
+pub const UI_SCALE_MIN: f32 = 0.8;
+pub const UI_SCALE_MAX: f32 = 1.6;
+
+/// Ajusta un factor de escala de interfaz al rango válido y a dos decimales.
+pub fn clamp_ui_scale(value: f32) -> f32 {
+    if !value.is_finite() {
+        return 1.0;
+    }
+    ((value.clamp(UI_SCALE_MIN, UI_SCALE_MAX)) * 100.0).round() / 100.0
 }
 
 /// Carpeta de datos de la aplicación (`%APPDATA%\CubeDeck` en Windows).
@@ -91,6 +104,9 @@ pub fn parse_prefs(text: &str) -> Prefs {
             "editor_font_size" => {
                 prefs.editor_font_size = value.parse::<u32>().ok().filter(|v| (8..=32).contains(v)).unwrap_or(13)
             }
+            "ui_scale" => {
+                prefs.ui_scale = value.parse::<f32>().map(clamp_ui_scale).unwrap_or(1.0)
+            }
             _ => {}
         }
     }
@@ -114,6 +130,7 @@ pub fn render_prefs(prefs: &Prefs) -> String {
         prefs.console_autoscroll
     ));
     out.push_str(&format!("editor_font_size={}\n", prefs.editor_font_size));
+    out.push_str(&format!("ui_scale={:.2}\n", clamp_ui_scale(prefs.ui_scale)));
     out
 }
 
@@ -141,6 +158,7 @@ mod tests {
             deploy_targets: vec!["D:\\servers\\prod".into(), "E:\\backup\\servers".into()],
             console_autoscroll: false,
             editor_font_size: 15,
+            ui_scale: 1.25,
         };
         save_prefs_to(&path, &prefs).unwrap();
         assert_eq!(load_prefs_from(&path), prefs);
@@ -158,5 +176,21 @@ mod tests {
         assert!(prefs.console_autoscroll);
         assert_eq!(prefs.editor_font_size, 13);
         assert!(prefs.deploy_targets.is_empty());
+        assert_eq!(prefs.ui_scale, 1.0);
+    }
+
+    #[test]
+    fn ui_scale_is_clamped_and_rounded() {
+        assert_eq!(clamp_ui_scale(1.26), 1.26);
+        assert_eq!(clamp_ui_scale(9.0), UI_SCALE_MAX);
+        assert_eq!(clamp_ui_scale(0.1), UI_SCALE_MIN);
+        assert_eq!(clamp_ui_scale(f32::NAN), 1.0);
+        let prefs = parse_prefs("ui_scale=1.5\n");
+        assert_eq!(prefs.ui_scale, 1.5);
+        assert_eq!(render_prefs(&prefs), "# CubeDeck · preferencias locales\nconsole_autoscroll=true\neditor_font_size=13\nui_scale=1.50\n");
+        let clamped = parse_prefs("ui_scale=99\n");
+        assert_eq!(clamped.ui_scale, UI_SCALE_MAX);
+        let broken = parse_prefs("ui_scale=grande\n");
+        assert_eq!(broken.ui_scale, 1.0);
     }
 }

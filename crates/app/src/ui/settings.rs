@@ -2,7 +2,7 @@
 //! Despliegue, Consola y Actualizaciones.
 
 use gpui::prelude::*;
-use gpui::{div, px, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
+use gpui::{div, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
 
 use super::widgets::*;
 use super::*;
@@ -11,6 +11,15 @@ use crate::theme::*;
 const SECTION_ICONS: [&str; 8] = ["▦", "◈", "▤", "⬡", "≡", "⇪", "▶", "↻"];
 
 impl CubeDeck {
+    /// Cambia la escala de toda la interfaz y la guarda en `prefs.txt`.
+    pub fn set_ui_scale_pref(&mut self, scale: f32, cx: &mut Context<Self>) {
+        let next = crate::prefs::clamp_ui_scale(scale);
+        self.state.prefs.ui_scale = next;
+        set_ui_scale(next);
+        self.state.persist_prefs();
+        cx.notify();
+    }
+
     pub fn sync_settings_inputs(&mut self) {
         let s = self.state.board.settings.clone();
         self.set_text(Field::SettingsDefaultJava, s.default_java);
@@ -412,12 +421,121 @@ impl CubeDeck {
             })
             .collect();
 
+        let scale = self.state.prefs.ui_scale;
+        let scale_percent = format!("{:.0} %", scale * 100.0);
+        let scale_presets: Vec<AnyElement> = [0.9f32, 1.0, 1.1, 1.15, 1.25, 1.5]
+            .into_iter()
+            .map(|s| {
+                let active = (scale - s).abs() < 0.005;
+                div()
+                    .id(SharedString::from(format!("ui-scale-preset-{:.0}", s * 100.0)))
+                    .px(px(9.))
+                    .py(px(4.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if active { navy() } else { rule_soft() })
+                    .bg(if active { ok_bg() } else { paper3() })
+                    .font_family(MONO)
+                    .text_size(px(8.5))
+                    .text_color(if active { navy() } else { ink_soft() })
+                    .cursor_pointer()
+                    .hover(|d| d.border_color(navy()))
+                    .child(format!("{:.0} %", s * 100.0))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_ui_scale_pref(s, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let scale_card = card_pad()
+            .w_full()
+            .gap_2()
+            .child(label_section("ESCALA DE LA INTERFAZ"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .w_full()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .flex_1()
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(ink())
+                                    .child("Tamaño de la interfaz"),
+                            )
+                            .child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(px(8.5))
+                                    .text_color(mute())
+                                    .child("Agranda o reduce textos, iconos, espaciados y controles. Se guarda en prefs.txt (ui_scale) y se aplica al instante."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(btn_secondary(
+                                "ui-scale-minus",
+                                "−",
+                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    let current = this.state.prefs.ui_scale;
+                                    this.set_ui_scale_pref(current - 0.05, cx);
+                                }),
+                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_center()
+                                    .w(px(64.))
+                                    .font_family(MONO)
+                                    .text_size(px(12.))
+                                    .text_color(ink())
+                                    .child(scale_percent),
+                            )
+                            .child(btn_secondary(
+                                "ui-scale-plus",
+                                "＋",
+                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    let current = this.state.prefs.ui_scale;
+                                    this.set_ui_scale_pref(current + 0.05, cx);
+                                }),
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(
+                        div()
+                            .mr(px(4.))
+                            .font_family(MONO)
+                            .text_size(px(8.))
+                            .text_color(mute())
+                            .child("PREAJUSTES"),
+                    )
+                    .children(scale_presets),
+            );
+
         div()
             .flex()
             .flex_col()
             .gap_3()
             .w_full()
             .child(root_card)
+            .child(scale_card)
             .child(
                 card_pad()
                     .w_full()

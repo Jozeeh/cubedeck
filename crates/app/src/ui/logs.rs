@@ -6,7 +6,7 @@ use std::fs;
 
 use chrono::Local;
 use gpui::prelude::*;
-use gpui::{div, px, rgb, AnyElement, ClickEvent, Context, Div, SharedString, Window};
+use gpui::{div, rgb, AnyElement, ClickEvent, Context, Div, SharedString, Window};
 
 use super::home::state_color;
 use super::project::level_color;

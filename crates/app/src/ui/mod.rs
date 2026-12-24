@@ -12,14 +12,33 @@ pub mod widgets;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, rgba, rgb, AnyElement, App, Bounds, ClickEvent, Context, Div, FocusHandle,
+    div, rgba, rgb, AnyElement, App, Bounds, ClickEvent, Context, Div, FocusHandle,
     FontWeight, KeyDownEvent, MouseButton, PathPromptOptions, Render, ScrollHandle,
     SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, size,
 };
+
+static UI_SCALE_MILLI: AtomicU32 = AtomicU32::new(1000);
+
+/// Factor de escala global de la interfaz (se cambia en Ajustes).
+pub fn ui_scale() -> f32 {
+    UI_SCALE_MILLI.load(Ordering::Relaxed) as f32 / 1000.0
+}
+
+/// Aplica el factor de escala global; todas las medidas `px()` de la UI lo usan.
+pub fn set_ui_scale(scale: f32) {
+    let clamped = crate::prefs::clamp_ui_scale(scale);
+    UI_SCALE_MILLI.store((clamped * 1000.0).round() as u32, Ordering::Relaxed);
+}
+
+/// Píxeles lógicos escalados por la preferencia `ui_scale`.
+pub fn px(value: f32) -> gpui::Pixels {
+    gpui::px(value * ui_scale())
+}
 
 use crate::ops::{self, Warning};
 use crate::schedule::ScheduleKind;
@@ -325,6 +344,7 @@ pub struct CubeDeck {
 impl CubeDeck {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let state = AppState::new();
+        set_ui_scale(state.prefs.ui_scale);
         let task = cx.spawn(async move |this, cx| loop {
             cx.background_executor()
                 .timer(Duration::from_millis(150))
@@ -1677,10 +1697,10 @@ pub fn run_app() {
     let application = gpui_platform::application();
     application.run(|cx: &mut App| {
         register_fonts(cx);
-        let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
+        let bounds = Bounds::centered(None, size(gpui::px(1440.), gpui::px(900.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(1280.), px(800.))),
+            window_min_size: Some(size(gpui::px(1280.), gpui::px(800.))),
             titlebar: Some(TitlebarOptions {
                 title: Some(SharedString::from("CubeDeck")),
                 appears_transparent: true,
@@ -1703,4 +1723,21 @@ pub fn register_fonts(cx: &mut App) {
         Cow::Borrowed(include_bytes!("../../assets/fonts/plex-mono-semibold.ttf").as_slice()),
     ];
     let _ = cx.text_system().add_fonts(fonts);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn px_scales_with_the_global_ui_scale() {
+        set_ui_scale(1.25);
+        assert_eq!(px(100.), gpui::px(125.));
+        assert_eq!(px(10.), gpui::px(12.5));
+        assert_eq!(px(0.), gpui::px(0.));
+        set_ui_scale(9.0);
+        assert!((ui_scale() - crate::prefs::UI_SCALE_MAX).abs() < 0.001);
+        set_ui_scale(1.0);
+        assert_eq!(px(10.), gpui::px(10.));
+    }
 }

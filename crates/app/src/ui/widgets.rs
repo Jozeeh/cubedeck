@@ -2,10 +2,11 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, rgb, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Rgba, SharedString,
+    div, rgb, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Rgba, SharedString,
     Window,
 };
 
+use super::px;
 use crate::theme::*;
 
 pub fn label_section(text: impl Into<SharedString>) -> Div {
