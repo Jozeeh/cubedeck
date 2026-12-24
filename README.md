@@ -82,11 +82,20 @@ Dentro de la carpeta raíz viven:
   escribe). Atajos Ctrl+S y Ctrl+V.
 - **Logs**: consolas y eventos mezclados, filtros por instancia, gravedad y
   texto, errores agrupados y exportación de sesión.
-- **Ajustes**: Almacenamiento (incluye la escala de la interfaz, 80–160 %,
-  con preajustes y botones −/＋), Java, Instancias, Plugins, Editor,
-  Despliegue, Consola y Actualizaciones. Persisten en SQLite y `prefs.txt`; la
-  detección de Java sondea PATH, JAVA_HOME y Temurin/GraalVM/Oracle/Microsoft/
-  Zulu… en Program Files.
+- **Ajustes**: Apariencia (tema Papel/Noche, escala de interfaz 80–160 %,
+  tamaño de texto 85–150 %), Almacenamiento (raíz, avisos de borrado, backup
+  antes de desplegar, borrar jar original), Java (detección automática, añadir
+  `java.exe` a mano, instancias que usa cada JDK, límite de memoria), Instancias,
+  Plugins, Editor (validación en vivo, guardado automático, LF/CRLF, tamaño de
+  letra), Despliegue, Consola (autoscroll, vista dividida por defecto, búfer de
+  líneas, guardar sesión al detener) y Actualizaciones (comprobar al abrir,
+  canal). Persisten en SQLite y `prefs.txt`.
+- **Extras de Pencil**: diagnóstico y recuperación de instancias caídas
+  (causa probable, stacktrace, reintentar), editor de arranque (Java, flags,
+  memoria, puerto, max-players, online-mode) con vista previa del comando,
+  consola con vista dividida e historial (↑/↓), asignar puerto libre y tabla de
+  puertos en Red, backup automático antes de desplegar con retención de copias,
+  y reinicios programados que se posponen si hay jugadores en línea.
 - **Despliegue y cierre**: copia una instancia a los destinos configurados y
   registra el evento; avisos de preflight antes de arrancar (EULA, jar, puerto,
   Java); estado `Crashed` con log de caída si el proceso muere sin pedirlo;
