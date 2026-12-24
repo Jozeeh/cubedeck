@@ -378,21 +378,54 @@ impl CubeDeck {
             .iter()
             .map(|(label, path, active)| {
                 let p = path.clone();
-                let name = label.clone();
+                let parts: Vec<&str> = label.split('/').collect();
+                let depth = parts.len().saturating_sub(1);
+                let name = (*parts.last().unwrap_or(&"")).to_string();
+                let parent = if depth > 0 {
+                    format!("{}/", parts[..depth].join("/"))
+                } else {
+                    String::new()
+                };
                 let is_plugin = label.starts_with("plugins/");
+                let indent = 10.0 + (depth.min(3) as f32) * 12.0;
                 div()
                     .id(SharedString::from(format!("tree-{label}")))
                     .flex()
                     .items_center()
                     .gap_2()
                     .w_full()
-                    .px(px(10.))
-                    .py(px(5.))
+                    .pl(px(indent))
+                    .pr(px(8.))
+                    .py(px(4.))
                     .rounded(px(3.))
                     .when(*active, |d| d.bg(paper3()).border_1().border_color(navy()))
                     .when(!*active, |d| d.cursor_pointer().hover(|s| s.bg(hover_bg())))
-                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(if *active { navy() } else { mute() }).child(if is_plugin { "◈" } else { "≡" }))
-                    .child(div().font_family(MONO).text_size(fs(9.)).text_color(if *active { ink() } else { ink_soft() }).when(is_plugin, |d| d.truncate()).child(name))
+                    .child(div().flex_none().font_family(MONO).text_size(fs(8.5)).text_color(if *active { navy() } else { mute() }).child(if is_plugin { "◈" } else { "≡" }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .when(depth > 0, |d| {
+                                d.child(
+                                    div()
+                                        .font_family(MONO)
+                                        .text_size(fs(7.5))
+                                        .text_color(mute())
+                                        .truncate()
+                                        .child(parent.clone()),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(fs(9.))
+                                    .text_color(if *active { ink() } else { ink_soft() })
+                                    .truncate()
+                                    .child(name.clone()),
+                            ),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         if this.editor_dirty() {
                             this.state.toast_err("Hay cambios sin guardar: guarda o recarga antes de cambiar de archivo.");
@@ -741,11 +774,12 @@ impl CubeDeck {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap_3()
+                            .gap_2()
                             .w_full()
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w(px(0.))
                                     .text_size(fs(9.))
                                     .text_color(ink_soft())
                                     .child("Recarga sólo el plugin (reload confirm), no el servidor"),
@@ -754,6 +788,7 @@ impl CubeDeck {
                                 div()
                                     .id("editor-hot-reload")
                                     .flex()
+                                    .flex_none()
                                     .items_center()
                                     .w(px(36.))
                                     .h(px(18.))

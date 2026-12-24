@@ -585,7 +585,7 @@ impl CubeDeck {
                     .items_center()
                     .gap_2()
                     .py(px(2.))
-                    .child(div().font_family(MONO).text_size(fs(7.5)).text_color(mute()).w(px(32.)).child(crate::state::stamp_for(ev.at)))
+                    .child(div().flex_none().font_family(MONO).text_size(fs(7.5)).text_color(mute()).w(px(46.)).child(crate::state::stamp_for(ev.at)))
                     .child(dot(color))
                     .child(div().text_size(fs(9.)).text_color(ink_soft()).flex_1().child(ev.message.clone()))
             })
