@@ -1,4 +1,4 @@
-//! Interfaz GPUI de CubeDeck: cromo, pestañas, puerta de carpeta raíz y
+//! Interfaz GPUI de CubeDeck: cromo, pesta├▒as, puerta de carpeta ra├¡z y
 //! enrutado de vistas.
 
 pub mod editor;
@@ -36,28 +36,28 @@ pub fn set_ui_scale(scale: f32) {
     UI_SCALE_MILLI.store((clamped * 1000.0).round() as u32, Ordering::Relaxed);
 }
 
-/// Píxeles lógicos escalados por la preferencia `ui_scale`.
+/// P├¡xeles l├│gicos escalados por la preferencia `ui_scale`.
 pub fn px(value: f32) -> gpui::Pixels {
     gpui::px(value * ui_scale())
 }
 
-/// Factor global de tamaño de texto (se cambia en Ajustes › Apariencia).
+/// Factor global de tama├▒o de texto (se cambia en Ajustes ΓÇ║ Apariencia).
 pub fn text_scale() -> f32 {
     TEXT_SCALE_MILLI.load(Ordering::Relaxed) as f32 / 1000.0
 }
 
-/// Aplica el factor de tamaño de texto a todas las medidas `fs()` de la UI.
+/// Aplica el factor de tama├▒o de texto a todas las medidas `fs()` de la UI.
 pub fn set_text_scale(scale: f32) {
     let clamped = crate::prefs::clamp_text_scale(scale);
     TEXT_SCALE_MILLI.store((clamped * 1000.0).round() as u32, Ordering::Relaxed);
 }
 
-/// Píxeles de texto: escala de interfaz × tamaño de texto.
+/// P├¡xeles de texto: escala de interfaz ├ù tama├▒o de texto.
 pub fn fs(value: f32) -> gpui::Pixels {
     px(value * text_scale())
 }
 
-/// Divide el texto en (antes, después) del cursor en un límite de carácter.
+/// Divide el texto en (antes, despu├⌐s) del cursor en un l├¡mite de car├ícter.
 pub fn caret_split(text: &str, cursor: usize) -> (String, String) {
     let mut idx = cursor.min(text.len());
     while idx > 0 && !text.is_char_boundary(idx) {
@@ -157,7 +157,6 @@ pub enum SettingsSection {
 }
 
 pub const SETTINGS_SECTIONS: [(SettingsSection, &str, &str); 9] = [
-    (SettingsSection::Apariencia, "Apariencia", "Apariencia"),
     (SettingsSection::General, "Almacenamiento", "Almacenamiento"),
     (SettingsSection::Java, "Java", "Java"),
     (SettingsSection::Instancias, "Instancias", "Instancias"),
@@ -166,6 +165,7 @@ pub const SETTINGS_SECTIONS: [(SettingsSection, &str, &str); 9] = [
     (SettingsSection::Despliegue, "Despliegue", "Despliegue"),
     (SettingsSection::Consola, "Consola", "Consola"),
     (SettingsSection::Actualizaciones, "Actualizaciones", "Actualizaciones"),
+    (SettingsSection::Apariencia, "Apariencia", "Apariencia"),
 ];
 
 #[derive(Clone, Debug)]
@@ -481,7 +481,7 @@ impl CubeDeck {
             active_instance: None,
             project_sub: ProjectSub::Instancias,
             inst_sub: InstSub::Resumen,
-            settings_section: SettingsSection::Apariencia,
+            settings_section: SettingsSection::General,
             modal: None,
             wizard: WizardState::default(),
             editor: EditorState::default(),
@@ -678,7 +678,7 @@ impl CubeDeck {
             Field::Search => self.open_first_search_result(cx),
             Field::ProjectName | Field::ProjectDesc
                 if self.active == Tab::Project(0) => {
-                    // no-op; el botón Guardar del proyecto hace el cambio
+                    // no-op; el bot├│n Guardar del proyecto hace el cambio
                 }
             _ => {}
         }
@@ -720,9 +720,9 @@ impl CubeDeck {
         cx.notify();
     }
 
-    /// Abre el diálogo nativo de GPUI para elegir una ruta y entrega el
-    /// resultado en el hilo de la interfaz. El diálogo corre en su propio hilo
-    /// con COM STA, así que no bloquea ni reentra el bucle de eventos.
+    /// Abre el di├ílogo nativo de GPUI para elegir una ruta y entrega el
+    /// resultado en el hilo de la interfaz. El di├ílogo corre en su propio hilo
+    /// con COM STA, as├¡ que no bloquea ni reentra el bucle de eventos.
     pub fn pick_path(
         &mut self,
         options: PathPromptOptions,
@@ -737,7 +737,7 @@ impl CubeDeck {
                 Ok(Err(e)) => {
                     let _ = this.update(cx, |this, cx| {
                         this.state
-                            .toast_err(format!("No se pudo abrir el diálogo: {e}"));
+                            .toast_err(format!("No se pudo abrir el di├ílogo: {e}"));
                         cx.notify();
                     });
                     None
@@ -791,13 +791,13 @@ impl CubeDeck {
     }
 
     // -----------------------------------------------------------------
-    // Raíz
+    // Ra├¡z
     // -----------------------------------------------------------------
 
     pub fn confirm_root(&mut self, cx: &mut Context<Self>) {
         let raw = self.text(&Field::GateRoot).trim().to_string();
         if raw.is_empty() {
-            self.gate_error = Some("Escribe o elige una carpeta raíz.".into());
+            self.gate_error = Some("Escribe o elige una carpeta ra├¡z.".into());
             cx.notify();
             return;
         }
@@ -805,7 +805,7 @@ impl CubeDeck {
             Ok(()) => {
                 self.gate_error = None;
                 self.focus_field = None;
-                self.state.toast_ok(format!("Carpeta raíz lista: {raw}"));
+                self.state.toast_ok(format!("Carpeta ra├¡z lista: {raw}"));
                 self.sync_project_inputs();
                 self.sync_settings_inputs();
                 self.tabs = vec![Tab::Home];
@@ -819,7 +819,7 @@ impl CubeDeck {
     }
 
     // -----------------------------------------------------------------
-    // Pestañas y contexto
+    // Pesta├▒as y contexto
     // -----------------------------------------------------------------
 
     pub fn open_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
@@ -1002,13 +1002,13 @@ impl CubeDeck {
                 }
             }
             StartOutcome::Restarting(id) => {
-                self.state.toast_ok(format!("Reiniciando {}…", self.instance_name(id)));
+                self.state.toast_ok(format!("Reiniciando {}ΓÇª", self.instance_name(id)));
             }
             StartOutcome::NeedsConfirm { id, warnings } => {
                 self.open_modal(Modal::ConfirmStart { instance_id: id, warnings }, window, cx);
             }
             StartOutcome::AlreadyBusy => {
-                self.state.toast_ok("La instancia ya está en marcha.");
+                self.state.toast_ok("La instancia ya est├í en marcha.");
             }
             StartOutcome::Failed(msg) => {
                 self.state.toast_err(msg);
@@ -1038,12 +1038,12 @@ impl CubeDeck {
 
     pub fn stop_instance(&mut self, id: i64, _window: &mut Window, cx: &mut Context<Self>) {
         if self.state.stop_instance(id, false) {
-            self.state.toast_ok(format!("Deteniendo {}…", self.instance_name(id)));
+            self.state.toast_ok(format!("Deteniendo {}ΓÇª", self.instance_name(id)));
         }
         cx.notify();
     }
 
-    /// Recorre el historial de comandos enviados a una instancia con ↑ y ↓.
+    /// Recorre el historial de comandos enviados a una instancia con Γåæ y Γåô.
     fn recall_history(&mut self, field: &Field, up: bool) {
         let id = if *field == Field::ConsoleInput2 {
             self.split_instance
@@ -1154,10 +1154,10 @@ impl CubeDeck {
     // Ventana
     // -----------------------------------------------------------------
 
-    /// Alterna entre maximizada y tamaño de ventana normal.
+    /// Alterna entre maximizada y tama├▒o de ventana normal.
     ///
-    /// `Window::zoom_window` en Windows sólo maximiza, así que al volver a
-    /// pulsar se restaura con Win32 y se devuelve el tamaño previo.
+    /// `Window::zoom_window` en Windows s├│lo maximiza, as├¡ que al volver a
+    /// pulsar se restaura con Win32 y se devuelve el tama├▒o previo.
     fn toggle_maximize(&mut self, window: &mut Window) {
         if window.is_fullscreen() {
             window.toggle_fullscreen();
@@ -1205,7 +1205,7 @@ impl CubeDeck {
 
     pub fn confirm_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.board.settings.stop_all_on_close {
-            // El apagado ordenado se hace en shutdown(); aquí solo se cierra.
+            // El apagado ordenado se hace en shutdown(); aqu├¡ solo se cierra.
             let _ = cx;
         }
         self.allow_close = true;
@@ -1219,10 +1219,10 @@ impl CubeDeck {
 
     pub fn crumb(&self) -> String {
         if !self.state.has_root() {
-            return "primer arranque · carpeta raíz".to_string();
+            return "primer arranque ┬╖ carpeta ra├¡z".to_string();
         }
         match self.active {
-            Tab::Home => "inicio · servidores locales".to_string(),
+            Tab::Home => "inicio ┬╖ servidores locales".to_string(),
             Tab::Project(id) => {
                 let name = self
                     .state
@@ -1230,7 +1230,7 @@ impl CubeDeck {
                     .find_project(id)
                     .map(|p| p.name.clone())
                     .unwrap_or_else(|| "proyecto".into());
-                format!("{name} · proyecto")
+                format!("{name} ┬╖ proyecto")
             }
             Tab::Instance(id) => {
                 let inst = self.state.board.find_instance(id);
@@ -1259,7 +1259,7 @@ impl CubeDeck {
                 if let Some(id) = self.log_instance {
                     format!("{} / logs", self.instance_name(id))
                 } else {
-                    "logs · sesión".to_string()
+                    "logs ┬╖ sesi├│n".to_string()
                 }
             }
             Tab::ProjectPlugins => match self.active_project {
@@ -1271,10 +1271,10 @@ impl CubeDeck {
                         .map(|p| p.name.clone())
                         .unwrap_or_else(|| "proyecto".into())
                 ),
-                None => "plugins · proyecto".to_string(),
+                None => "plugins ┬╖ proyecto".to_string(),
             },
             Tab::Settings => format!(
-                "inicio · ajustes {}",
+                "inicio ┬╖ ajustes {}",
                 SETTINGS_SECTIONS
                     .iter()
                     .find(|(s, _, _)| *s == self.settings_section)
@@ -1303,13 +1303,13 @@ impl CubeDeck {
 
     fn tab_icon(tab: &Tab) -> &'static str {
         match tab {
-            Tab::Home => "⌂",
-            Tab::Project(_) => "▦",
-            Tab::Instance(_) => "▤",
-            Tab::Editor => "≡",
-            Tab::Logs => "☰",
-            Tab::ProjectPlugins => "⬡",
-            Tab::Settings => "⚙",
+            Tab::Home => "Γîé",
+            Tab::Project(_) => "Γûª",
+            Tab::Instance(_) => "Γûñ",
+            Tab::Editor => "Γëí",
+            Tab::Logs => "Γÿ░",
+            Tab::ProjectPlugins => "Γ¼í",
+            Tab::Settings => "ΓÜÖ",
         }
     }
 
@@ -1333,7 +1333,7 @@ impl CubeDeck {
             .text_size(fs(9.))
             .cursor_pointer()
             .hover(|s| s.border_color(rule()))
-            .child("⌕")
+            .child("Γîò")
             .child(div().flex_1().child("Buscar"))
             .child(div().text_color(rule()).child("Ctrl+K"))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1350,7 +1350,7 @@ impl CubeDeck {
             .rounded(px(4.))
             .cursor_pointer()
             .hover(|s| s.bg(paper()))
-            .child(glyph("⚙", ink_soft(), 13.))
+            .child(glyph("ΓÜÖ", ink_soft(), 13.))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 let section = this.settings_section;
                 this.open_settings(section, cx);
@@ -1372,7 +1372,7 @@ impl CubeDeck {
                     .rounded(px(3.))
                     .cursor_pointer()
                     .hover(|s| s.bg(paper()))
-                    .child(glyph("–", mute(), 12.))
+                    .child(glyph("ΓÇô", mute(), 12.))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, _| {
                         let _ = this;
                         window.minimize_window();
@@ -1389,7 +1389,7 @@ impl CubeDeck {
                     .rounded(px(3.))
                     .cursor_pointer()
                     .hover(|s| s.bg(paper()))
-                    .child(glyph(if maximized { "❐" } else { "□" }, mute(), 11.))
+                    .child(glyph(if maximized { "Γ¥É" } else { "Γûí" }, mute(), 11.))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, _| {
                         this.toggle_maximize(window);
                     })),
@@ -1405,7 +1405,7 @@ impl CubeDeck {
                     .rounded(px(3.))
                     .cursor_pointer()
                     .hover(|s| s.bg(red()).text_color(paper3()))
-                    .child(glyph("✕", mute(), 12.))
+                    .child(glyph("Γ£ò", mute(), 12.))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.request_close(window, cx)
                     })),
@@ -1476,7 +1476,7 @@ impl CubeDeck {
                     .gap_3()
                     .pr(px(12.))
                     .child(search)
-                    .child(glyph("♢", mute(), 13.))
+                    .child(glyph("ΓÖó", mute(), 13.))
                     .child(gear)
                     .child(div().w(px(1.)).h(px(18.)).bg(rule()))
                     .child(window_buttons),
@@ -1529,7 +1529,7 @@ impl CubeDeck {
                             .rounded(px(3.))
                             .cursor_pointer()
                             .hover(|s| s.bg(paper2()))
-                            .child(glyph("✕", rule(), 10.))
+                            .child(glyph("Γ£ò", rule(), 10.))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                                 cx.stop_propagation();
                                 this.close_tab(i, cx);
@@ -1551,7 +1551,7 @@ impl CubeDeck {
                 .h_full()
                 .cursor_pointer()
                 .hover(|s| s.bg(paper()))
-                .child(glyph("＋", mute(), 13.))
+                .child(glyph("∩╝ï", mute(), 13.))
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.open_modal(Modal::Wizard, window, cx);
                     this.start_new_wizard();
@@ -1564,7 +1564,7 @@ impl CubeDeck {
                 .font_family(MONO)
                 .text_size(fs(8.5))
                 .text_color(rule())
-                .child("Ctrl+1 … Ctrl+9"),
+                .child("Ctrl+1 ΓÇª Ctrl+9"),
         )
     }
 
@@ -1590,7 +1590,7 @@ impl CubeDeck {
     fn status_texts(&self) -> (String, String) {
         if !self.state.has_root() {
             return (
-                "SIN CARPETA RAÍZ · ELIGE UNA CARPETA PARA EMPEZAR".to_string(),
+                "SIN CARPETA RA├ìZ ┬╖ ELIGE UNA CARPETA PARA EMPEZAR".to_string(),
                 format!("CUBEDECK v{APP_VERSION}"),
             );
         }
@@ -1598,9 +1598,9 @@ impl CubeDeck {
         let running = self.state.running.len();
         match self.active {
             Tab::Home => (
-                format!("SERVIDORES LOCALES · {running} DE {total} INSTANCIAS EN MARCHA"),
+                format!("SERVIDORES LOCALES ┬╖ {running} DE {total} INSTANCIAS EN MARCHA"),
                 format!(
-                    "{} JAVA DETECTADOS · CUBEDECK v{APP_VERSION}",
+                    "{} JAVA DETECTADOS ┬╖ CUBEDECK v{APP_VERSION}",
                     self.state.javas.len()
                 ),
             ),
@@ -1608,7 +1608,7 @@ impl CubeDeck {
                 let ptotal = self.state.board.instances_of(id).len();
                 let prun = self.state.board.running_in(id);
                 (
-                    format!("PROYECTO {} · {prun} / {ptotal} INSTANCIAS EN MARCHA", if prun > 0 { "EN MARCHA" } else { "DETENIDO" }),
+                    format!("PROYECTO {} ┬╖ {prun} / {ptotal} INSTANCIAS EN MARCHA", if prun > 0 { "EN MARCHA" } else { "DETENIDO" }),
                     format!("CUBEDECK v{APP_VERSION}"),
                 )
             }
@@ -1620,11 +1620,11 @@ impl CubeDeck {
                     .state
                     .running
                     .get(&id)
-                    .map(|r| format!(" · {} s", r.started.elapsed().as_secs()))
+                    .map(|r| format!(" ┬╖ {} s", r.started.elapsed().as_secs()))
                     .unwrap_or_default();
                 let (left, right) = match self.inst_sub {
                     InstSub::Arranque => (
-                        "ARRANQUE · JAVA, JAR Y VARIABLES".to_string(),
+                        "ARRANQUE ┬╖ JAVA, JAR Y VARIABLES".to_string(),
                         "LOS CAMBIOS PIDEN REINICIO".to_string(),
                     ),
                     InstSub::Red => {
@@ -1637,10 +1637,10 @@ impl CubeDeck {
                             })
                         });
                         (
-                            "RED LOCAL · SIN ABRIR EL ROUTER".to_string(),
+                            "RED LOCAL ┬╖ SIN ABRIR EL ROUTER".to_string(),
                             match proxy {
                                 Some(p) => format!("PROXY DEL PROYECTO EN :{}", p.port),
-                                None => "SIN PROXY · CONEXIÓN DIRECTA".to_string(),
+                                None => "SIN PROXY ┬╖ CONEXI├ôN DIRECTA".to_string(),
                             },
                         )
                     }
@@ -1655,13 +1655,13 @@ impl CubeDeck {
                             }
                         }
                         (
-                            format!("TAREAS · {active} ACTIVAS · {paused} PAUSADAS"),
-                            "CORREN AUNQUE LA APP ESTÉ CERRADA".to_string(),
+                            format!("TAREAS ┬╖ {active} ACTIVAS ┬╖ {paused} PAUSADAS"),
+                            "CORREN AUNQUE LA APP EST├ë CERRADA".to_string(),
                         )
                     }
                     InstSub::Backups => (
-                        format!("BACKUPS · RETENCIÓN {} COPIAS", self.state.prefs.backup_retention),
-                        "COPIA AUTOMÁTICA ANTES DE DESPLIEGUE".to_string(),
+                        format!("BACKUPS ┬╖ RETENCI├ôN {} COPIAS", self.state.prefs.backup_retention),
+                        "COPIA AUTOM├üTICA ANTES DE DESPLIEGUE".to_string(),
                     ),
                     InstSub::Plugins => {
                         let (active, total) = inst
@@ -1677,13 +1677,13 @@ impl CubeDeck {
                             })
                             .unwrap_or((0, 0));
                         (
-                            format!("PLUGINS · {active} ACTIVOS DE {total}"),
-                            "HOT-RELOAD CON «reload confirm»".to_string(),
+                            format!("PLUGINS ┬╖ {active} ACTIVOS DE {total}"),
+                            "HOT-RELOAD CON ┬½reload confirm┬╗".to_string(),
                         )
                     }
                     _ => (
                         format!("INSTANCIA {state_label}{uptime}"),
-                        format!("RAM {mem} MB · UTF-8 · CUBEDECK v{APP_VERSION}"),
+                        format!("RAM {mem} MB ┬╖ UTF-8 ┬╖ CUBEDECK v{APP_VERSION}"),
                     ),
                 };
                 (left, right)
@@ -1697,16 +1697,16 @@ impl CubeDeck {
                     .unwrap_or_else(|| "YAML".into());
                 let validation = match (&self.editor.path, self.inputs.get(&Field::Editor)) {
                     (Some(path), Some(buf)) => match cfg::check_path(path, &buf.text) {
-                        Ok(keys) => format!("{keys} CLAVES · VÁLIDO"),
-                        Err(e) => format!("ERROR · {}", e.to_string().to_uppercase()),
+                        Ok(keys) => format!("{keys} CLAVES ┬╖ V├üLIDO"),
+                        Err(e) => format!("ERROR ┬╖ {}", e.to_string().to_uppercase()),
                     },
                     _ => "SIN ARCHIVO".to_string(),
                 };
-                (format!("{fmt} · UTF-8 · LF · 2 ESPACIOS"), validation)
+                (format!("{fmt} ┬╖ UTF-8 ┬╖ LF ┬╖ 2 ESPACIOS"), validation)
             }
             Tab::Logs => (
-                format!("STREAMING · {running} INSTANCIAS ACTIVAS"),
-                format!("BUFFER {} LÍNEAS · UTF-8", self.state.log.len()),
+                format!("STREAMING ┬╖ {running} INSTANCIAS ACTIVAS"),
+                format!("BUFFER {} L├ìNEAS ┬╖ UTF-8", self.state.log.len()),
             ),
             Tab::ProjectPlugins => (
                 "BIBLIOTECA DE PLUGINS DEL PROYECTO".to_string(),
@@ -1714,20 +1714,20 @@ impl CubeDeck {
             ),
             Tab::Settings => (
                 format!(
-                    "AJUSTES {} · v{APP_VERSION}",
+                    "AJUSTES {} ┬╖ v{APP_VERSION}",
                     SETTINGS_SECTIONS
                         .iter()
                         .find(|(s, _, _)| *s == self.settings_section)
                         .map(|(_, _, name)| name.to_uppercase())
                         .unwrap_or_default()
                 ),
-                "CARPETA RAÍZ OBLIGATORIA".to_string(),
+                "CARPETA RA├ìZ OBLIGATORIA".to_string(),
             ),
         }
     }
 
     // -----------------------------------------------------------------
-    // Puerta de carpeta raíz
+    // Puerta de carpeta ra├¡z
     // -----------------------------------------------------------------
 
     pub fn view_gate(&mut self, cx: &mut Context<Self>) -> Div {
@@ -1757,15 +1757,15 @@ impl CubeDeck {
                             .font_family(MONO)
                             .text_size(fs(8.5))
                             .text_color(navy())
-                            .child("PRIMER ARRANQUE · CARPETA RAÍZ"),
+                            .child("PRIMER ARRANQUE ┬╖ CARPETA RA├ìZ"),
                     )
-                    .child(title("Elige tu carpeta raíz", 28.))
+                    .child(title("Elige tu carpeta ra├¡z", 28.))
                     .child(
                         div()
                             .text_size(fs(11.))
                             .text_color(mute())
                             .child(
-                                "CubeDeck guarda aquí las instancias, los proyectos, los jars descargados, los backups y la base de datos SQLite. Podrás cambiarla más tarde en Ajustes › Almacenamiento.",
+                                "CubeDeck guarda aqu├¡ las instancias, los proyectos, los jars descargados, los backups y la base de datos SQLite. Podr├ís cambiarla m├ís tarde en Ajustes ΓÇ║ Almacenamiento.",
                             ),
                     )
                     .child(
@@ -1794,9 +1794,9 @@ impl CubeDeck {
                                     .child(div().flex_1().child(input))
                                     .child(btn_secondary(
                                         "gate-browse",
-                                        "Examinar…",
+                                        "ExaminarΓÇª",
                                         cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                            this.pick_folder("Elegir carpeta raíz", cx, |this, folder, _cx| {
+                                            this.pick_folder("Elegir carpeta ra├¡z", cx, |this, folder, _cx| {
                                                 this.set_text(Field::GateRoot, folder.to_string_lossy().to_string());
                                                 this.gate_error = None;
                                             });
@@ -1826,7 +1826,7 @@ impl CubeDeck {
                                 div()
                                     .text_size(fs(9.5))
                                     .text_color(mute())
-                                    .child("La elección se recuerda en %APPDATA%\\CubeDeck\\prefs.txt"),
+                                    .child("La elecci├│n se recuerda en %APPDATA%\\CubeDeck\\prefs.txt"),
                             )
                             .child(btn_primary(
                                 "gate-confirm",
@@ -2034,10 +2034,10 @@ mod caret_tests {
         assert_eq!(caret_split("hola", 0), ("".into(), "hola".into()));
         assert_eq!(caret_split("hola", 2), ("ho".into(), "la".into()));
         assert_eq!(caret_split("hola", 99), ("hola".into(), "".into()));
-        let text = "niño";
-        assert_eq!(caret_split(text, 3), ("ni".into(), "ño".into()));
+        let text = "ni├▒o";
+        assert_eq!(caret_split(text, 3), ("ni".into(), "├▒o".into()));
         let (before, after) = caret_split(text, 4);
-        assert_eq!(before, "niñ");
+        assert_eq!(before, "ni├▒");
         assert_eq!(after, "o");
         assert_eq!(before.len() + after.len(), text.len());
     }
