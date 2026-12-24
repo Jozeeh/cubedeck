@@ -157,12 +157,15 @@ pub fn table_structure(conn: &Connection, table: &str) -> Result<String, String>
     .map(|s| s.unwrap_or_default())
 }
 
+/// Columnas, filas y total de filas de una página de tabla.
+pub type TablePage = (Vec<String>, Vec<Vec<String>>, i64);
+
 pub fn load_table(
     conn: &Connection,
     table: &str,
     limit: usize,
     offset: usize,
-) -> Result<(Vec<String>, Vec<Vec<String>>, i64), String> {
+) -> Result<TablePage, String> {
     let mut cols_stmt = conn
         .prepare(&format!("PRAGMA table_info({})", quote_ident(table)))
         .map_err(|e| e.to_string())?;
