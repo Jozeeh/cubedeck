@@ -1236,7 +1236,7 @@ impl CubeDeck {
             footer_buttons.push(
                 btn_primary(
                     "wiz-next",
-                    "Continuar",
+                    if step == 2 { "Continuar a carpeta →" } else { "Continuar" },
                     cx.listener(|this, _: &ClickEvent, _window, cx| this.wizard_next(cx)),
                 )
                 .into_any_element(),
@@ -1302,7 +1302,15 @@ impl CubeDeck {
                     )
             .children(error_box)
             .child(self.modal_footer(
-                div().child(eyebrow(format!("PASO {step} DE III"), mute())).into_any_element(),
+                div()
+                    .child(eyebrow(
+                        format!(
+                            "PASO {} DE III",
+                            ["I", "II", "III"][(step as usize).saturating_sub(1).min(2)]
+                        ),
+                        mute(),
+                    ))
+                    .into_any_element(),
                 footer_buttons,
             ))
     }
@@ -1595,30 +1603,35 @@ impl CubeDeck {
     }
 
     fn wizard_step_two(&mut self, cx: &mut Context<Self>) -> Div {
+        let version_now = self.text(&Field::WizardVersion);
+        let build_now = self.text(&Field::WizardBuild);
+        let version_input = self.render_input(Field::WizardVersion, "1.21.4", 0., true, cx);
+        let build_input = self.render_input(Field::WizardBuild, "última", 0., true, cx);
         let java_input = self.render_input(Field::WizardJava, "java", 0., true, cx);
         let flags_input = self.render_input(Field::WizardFlags, "-XX:+UseG1GC", 0., true, cx);
         let memory_input = self.render_input(Field::WizardMemory, "2048", 0., true, cx);
         let port_input = self.render_input(Field::WizardPort, "25565", 0., true, cx);
+        let tab_download = self.wizard.jar_tab == 0;
 
         let java_chips: Vec<AnyElement> = self
             .state
             .javas
             .iter()
-            .take(6)
+            .take(4)
             .map(|j| {
                 let path = j.path.clone();
                 let label = j.label();
                 let selected = self.text(&Field::WizardJava) == j.path;
                 div()
-                    .id(SharedString::from(format!("wiz-java-{}", j.path)))
-                    .px(px(8.))
-                    .py(px(4.))
+                    .id(SharedString::from(format!("wiz2-java-{}", j.path)))
+                    .px(px(7.))
+                    .py(px(3.))
                     .rounded(px(3.))
                     .border_1()
                     .border_color(if selected { navy() } else { rule_soft() })
                     .bg(if selected { ok_bg() } else { paper3() })
                     .font_family(MONO)
-                    .text_size(fs(8.))
+                    .text_size(fs(7.5))
                     .text_color(if selected { navy() } else { ink_soft() })
                     .cursor_pointer()
                     .hover(|s| s.border_color(navy()))
@@ -1631,89 +1644,344 @@ impl CubeDeck {
             })
             .collect();
 
-        let version = self.text(&Field::WizardVersion);
-        let build = self.text(&Field::WizardBuild);
-        let file_name = if build.trim().is_empty() {
-            jars::jar_file_name(&self.wizard.kind, &version, "")
-        } else {
-            jars::jar_file_name(&self.wizard.kind, &version, build.trim())
-        };
-        let destination = self.wizard_destination();
-        let max_memory = self.state.board.settings.max_memory_mb;
-        let port_value = self.text(&Field::WizardPort);
+        let api_line = jars::provider(&self.wizard.kind)
+            .map(|p| {
+                format!(
+                    "Se descarga desde la API oficial de {} ({}): sin mirrors ni jars de terceros.",
+                    p.label, p.api
+                )
+            })
+            .unwrap_or_default();
+        let own_jar_name = self
+            .wizard
+            .own_jar
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Elegir un .jar del disco…".to_string());
 
-        div()
+        let provider_cards: Vec<AnyElement> = jars::providers()
+            .into_iter()
+            .map(|p| {
+                let id = p.id.to_string();
+                let active = self.wizard.kind == p.id;
+                let label = p.label.to_string();
+                let api = format!("{} · {}", p.api, if p.supports_plugins { "plugins" } else { "mods" });
+                div()
+                    .id(SharedString::from(format!("wiz2-kind-{}", p.id)))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .flex_1()
+                    .min_w(px(96.))
+                    .px(px(8.))
+                    .py(px(7.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if active { navy() } else { rule() })
+                    .bg(if active { ok_bg() } else { paper3() })
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(navy()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(fs(10.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(ink())
+                                    .child(label),
+                            )
+                            .child(div().text_color(navy()).text_size(fs(8.)).child(if active { "●" } else { "" })),
+                    )
+                    .child(div().font_family(MONO).text_size(fs(7.)).text_color(mute()).child(api))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.wizard.kind = id.clone();
+                        this.wizard.error = None;
+                        let suggested = match id.as_str() {
+                            "velocity" => "velocity-proxy",
+                            "fabric" => "fabric-1",
+                            "purpur" => "purpur-1",
+                            "vanilla" => "vanilla-1",
+                            _ => "paper-1",
+                        };
+                        let existing: Vec<String> = this.state.board.instances.iter().map(|i| i.name.clone()).collect();
+                        let unique = ops::unique_name(&existing, suggested);
+                        this.set_text(Field::WizardName, unique);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let version_rows: Vec<AnyElement> = ["1.21.4", "1.21.1", "1.20.6", "1.20.4", "1.20.1"]
+            .iter()
+            .map(|v| {
+                let version = v.to_string();
+                let selected = version_now == *v;
+                let stem = jars::jar_file_name(&self.wizard.kind, v, "");
+                let detail = format!("{} · última build", stem.trim_end_matches(".jar"));
+                div()
+                    .id(SharedString::from(format!("wiz2-ver-{v}")))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(3.))
+                    .when(selected, |d| d.bg(paper2()))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(paper2()))
+                    .child(
+                        div()
+                            .w(px(12.))
+                            .font_family(MONO)
+                            .text_size(fs(9.))
+                            .text_color(if selected { navy() } else { mute() })
+                            .child(if selected { "◉" } else { "○" }),
+                    )
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(fs(9.))
+                            .text_color(if selected { ink() } else { ink_soft() })
+                            .child(version.clone()),
+                    )
+                    .child(div().flex_1())
+                    .child(div().font_family(MONO).text_size(fs(7.5)).text_color(mute()).child(detail))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_text(Field::WizardVersion, version.clone());
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let file_name = if build_now.trim().is_empty() {
+            jars::jar_file_name(&self.wizard.kind, &version_now, "")
+        } else {
+            jars::jar_file_name(&self.wizard.kind, &version_now, build_now.trim())
+        };
+        let api_host = jars::provider(&self.wizard.kind)
+            .map(|p| p.api.to_string())
+            .unwrap_or_default();
+        let max_memory = self.state.board.settings.max_memory_mb;
+        let accepts = self.wizard.accepts_eula;
+
+        let left = div()
             .flex()
             .flex_col()
             .gap_3()
+            .flex_1()
+            .min_w(px(0.))
             .p(px(22.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .w_full()
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .child(
+                        div()
+                            .id("wiz2-tab-download")
+                            .pb(px(5.))
+                            .text_size(fs(10.))
+                            .font_weight(if tab_download { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                            .text_color(if tab_download { navy() } else { mute() })
+                            .border_b(px(2.))
+                            .border_color(if tab_download { navy() } else { rgba(0x00000000) })
+                            .cursor_pointer()
+                            .child("Descargar servidor")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.wizard.jar_tab = 0;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("wiz2-tab-own")
+                            .pb(px(5.))
+                            .text_size(fs(10.))
+                            .font_weight(if !tab_download { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                            .text_color(if !tab_download { navy() } else { mute() })
+                            .border_b(px(2.))
+                            .border_color(if !tab_download { navy() } else { rgba(0x00000000) })
+                            .cursor_pointer()
+                            .child("Usar un .jar propio")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.wizard.jar_tab = 1;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(tab_download, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(label_section("TIPO DE SERVIDOR"))
+                        .child(div().flex().flex_wrap().gap_2().w_full().children(provider_cards))
+                        .child(
+                            div()
+                                .px(px(10.))
+                                .py(px(7.))
+                                .rounded(px(4.))
+                                .bg(paper2())
+                                .text_size(fs(9.))
+                                .text_color(ink_soft())
+                                .child(api_line),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .w_full()
+                                .child(label_section("VERSIÓN DE MINECRAFT"))
+                                .child(
+                                    div()
+                                        .font_family(MONO)
+                                        .text_size(fs(7.5))
+                                        .text_color(mute())
+                                        .child(format!("{} versiones", version_rows.len())),
+                                ),
+                        )
+                        .child(div().flex().flex_col().children(version_rows))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .pt(px(4.))
+                                .child(
+                                    div()
+                                        .font_family(MONO)
+                                        .text_size(fs(7.5))
+                                        .text_color(mute())
+                                        .child("Otra versión:"),
+                                )
+                                .child(div().w(px(100.)).child(version_input))
+                                .child(
+                                    div()
+                                        .font_family(MONO)
+                                        .text_size(fs(7.5))
+                                        .text_color(mute())
+                                        .child("build:"),
+                                )
+                                .child(div().w(px(84.)).child(build_input)),
+                        ),
+                )
+            })
+            .when(!tab_download, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(label_section("¿YA TIENES EL .JAR?"))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .w_full()
+                                .px(px(10.))
+                                .py(px(8.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_dashed()
+                                .border_color(rule())
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .truncate()
+                                        .font_family(MONO)
+                                        .text_size(fs(8.5))
+                                        .text_color(if self.wizard.own_jar.is_some() { ink() } else { mute() })
+                                        .child(own_jar_name.clone()),
+                                )
+                                .child(btn_secondary(
+                                    "wiz2-pick-jar",
+                                    "Elegir un .jar del disco…",
+                                    cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.pick_file("Elegir jar", cx, |this, file, _cx| {
+                                            this.wizard.own_jar = Some(file);
+                                            this.wizard.error = None;
+                                        });
+                                    }),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .text_size(fs(8.5))
+                                .text_color(mute())
+                                .child("Si eliges un .jar propio, CubeDeck no descarga nada: sólo lo copia y crea la estructura de carpetas."),
+                        ),
+                )
+            });
+
+        let right = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w(px(360.))
+            .flex_none()
+            .p(px(22.))
+            .bg(paper2())
+            .border_l_1()
+            .border_color(rule_soft())
+            .child(label_section("JAVA Y RECURSOS"))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(label_section("JAVA"))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("Java"))
                     .child(java_input)
                     .when(!java_chips.is_empty(), |d| {
-                        d.child(div().flex().flex_wrap().gap_1().pt(px(2.)).children(java_chips))
-                    })
-                    .child(
-                        div()
-                            .font_family(MONO)
-                            .text_size(fs(8.))
-                            .text_color(mute())
-                            .child(format!(
-                                "Detectados {} Java en el equipo. Déjalo en «java» para usar el del PATH.",
-                                self.state.javas.len()
-                            )),
-                    ),
+                        d.child(div().flex().flex_wrap().gap_1().children(java_chips))
+                    }),
             )
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(label_section("FLAGS JVM"))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("Flags JVM"))
                     .child(flags_input),
             )
             .child(
                 div()
                     .flex()
-                    .items_start()
-                    .gap_4()
+                    .flex_col()
+                    .gap_1()
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .flex_1()
-                            .child(label_section(format!("MEMORIA ASIGNADA · LÍMITE {max_memory} MB")))
-                            .child(memory_input)
-                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("Se aplica como -Xms y -Xmx en el arranque.")),
+                            .font_family(MONO)
+                            .text_size(fs(8.))
+                            .text_color(mute())
+                            .child(format!("MEMORIA ASIGNADA · LÍMITE {max_memory} MB")),
                     )
+                    .child(memory_input)
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .w(px(220.))
-                            .child(label_section("PUERTO"))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(div().flex_1().child(port_input))
-                                    .child(btn_ghost(
-                                        "wiz-free-port",
-                                        "Siguiente libre",
-                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                            let p = this.state.board.next_free_port();
-                                            this.set_text(Field::WizardPort, p.to_string());
-                                            cx.notify();
-                                        }),
-                                    )),
-                            ),
+                            .font_family(MONO)
+                            .text_size(fs(7.5))
+                            .text_color(mute())
+                            .child("Se aplica como -Xms y -Xmx en el arranque."),
                     ),
             )
             .child(
@@ -1721,40 +1989,84 @@ impl CubeDeck {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .px(px(12.))
-                    .py(px(9.))
-                    .rounded(px(4.))
-                    .bg(paper2())
-                    .child(label_section("SE CREARÁ"))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("PUERTO"))
                     .child(
                         div()
-                            .font_family(MONO)
-                            .text_size(fs(8.5))
-                            .text_color(ink_soft())
-                            .child(format!("Carpeta: {destination}")),
-                    )
-                    .child(
-                        div()
-                            .font_family(MONO)
-                            .text_size(fs(8.5))
-                            .text_color(ink_soft())
-                            .child(if self.wizard.jar_tab == 0 {
-                                format!("Jar: {file_name} · descarga desde la API oficial")
-                            } else {
-                                "Jar: se copia el archivo elegido a la carpeta de la instancia".to_string()
-                            }),
-                    )
-                    .child(
-                        div()
-                            .font_family(MONO)
-                            .text_size(fs(8.5))
-                            .text_color(ink_soft())
-                            .child(format!(
-                                "Puerto: {port_value} · EULA: {} · flags guardados por instancia",
-                                if self.wizard.accepts_eula { "aceptado" } else { "pendiente" }
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().child(port_input))
+                            .child(btn_ghost(
+                                "wiz-free-port",
+                                "Siguiente libre",
+                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    let p = this.state.board.next_free_port();
+                                    this.set_text(Field::WizardPort, p.to_string());
+                                    cx.notify();
+                                }),
                             )),
                     ),
             )
+            .child(self.checkbox(
+                accepts,
+                "Aceptar el EULA de Mojang por mí",
+                "wiz-eula",
+                cx,
+                |this| this.wizard.accepts_eula = !this.wizard.accepts_eula,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .w_full()
+                    .p(px(10.))
+                    .rounded(px(4.))
+                    .bg(paper3())
+                    .border_1()
+                    .border_color(rule_soft())
+                    .child(label_section("SE DESCARGARÁ"))
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(fs(8.))
+                            .text_color(ink_soft())
+                            .child(if tab_download {
+                                format!("{file_name} · {api_host} (o el .jar que elijas)")
+                            } else {
+                                format!("{own_jar_name} (no se descarga nada)")
+                            }),
+                    ),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .w_full()
+                    .p(px(10.))
+                    .rounded(px(4.))
+                    .bg(paper())
+                    .border_1()
+                    .border_color(navy())
+                    .child(label_section("LO PROPIO DE CUBEDECK"))
+                    .child(
+                        div()
+                            .text_size(fs(8.5))
+                            .text_color(ink_soft())
+                            .child("Si eliges una carpeta de proyecto, la instancia nace dentro y usa los jars que ya tiene el proyecto."),
+                    ),
+            );
+
+        div()
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .w_full()
+            .min_h(px(520.))
+            .child(left)
+            .child(right)
     }
 
     fn wizard_step_three(&mut self, _cx: &mut Context<Self>) -> Div {
