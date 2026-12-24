@@ -1742,10 +1742,10 @@ impl CubeDeck {
     // Backups
     // -----------------------------------------------------------------
 
-    fn instance_backups_view(&mut self, inst: &model::Instance, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let _ = window;
+    fn instance_backups_view(&mut self, inst: &model::Instance, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = inst.id;
         let root = self.state.root.clone().unwrap_or_default();
+        let inst_dir = ops::resolve_dir(&root, &inst.dir);
         let backup_dir = ops::instance_backup_dir(&root, &inst.name);
         let backups = ops::list_backups(&backup_dir);
         let total_size: u64 = backups.iter().map(|b| b.size).sum();
@@ -1757,226 +1757,389 @@ impl CubeDeck {
             .copied()
             .map(format_bytes)
             .unwrap_or_else(|| "…".to_string());
+        let disk_bytes = self.state.disk_usage.get(&id).copied().unwrap_or(0);
+        let retention = self.state.prefs.backup_retention;
+        let now = Local::now();
+        let with_world = inst_dir.join("world").is_dir();
+        let contents = if with_world {
+            "config + plugins + mundo".to_string()
+        } else {
+            "config + plugins".to_string()
+        };
+
+        // Cabecera fiel a Pencil: INSTANCIA · COPIAS DE SEGURIDAD / Backups con config y plugins.
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .w_full()
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(eyebrow("INSTANCIA · COPIAS DE SEGURIDAD", navy()))
+                    .child(title("Backups con config y plugins", 24.)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(btn_primary(
+                        "backup-create",
+                        "＋ Crear backup",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.state.spawn_backup(id, "manual");
+                            this.state.toast_ok("Creando backup en segundo plano…");
+                            cx.notify();
+                        }),
+                    ))
+                    .child(btn_secondary(
+                        "backup-program",
+                        "⏱ Programar",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.inst_sub = InstSub::Programaciones;
+                            cx.notify();
+                        }),
+                    )),
+            );
+
+        let info_line = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w_full()
+            .flex_none()
+            .px(px(2.))
+            .child(glyph("✦", navy(), 12.))
+            .child(
+                div()
+                    .text_size(fs(9.5))
+                    .text_color(mute())
+                    .child("CubeDeck guarda una copia antes de cada despliegue: vuelves atrás sin perder el mundo."),
+            );
+
+        let table_header = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(26.))
+            .px(px(14.))
+            .bg(paper2())
+            .font_family(MONO)
+            .text_size(fs(7.5))
+            .text_color(mute())
+            .child(div().flex_1().child("BACKUP"))
+            .child(div().w(px(170.)).child("CONTENIDO"))
+            .child(div().w(px(56.)).child("ORIGEN"))
+            .child(div().w(px(160.)).child(""));
 
         let rows: Vec<AnyElement> = backups
             .iter()
             .map(|b| {
                 let path_restore = b.path.clone();
                 let path_delete = b.path.clone();
-                let name = b.name.clone();
-                let name_restore = name.clone();
-                let name_delete = name.clone();
-                let id_restore = name.clone();
-                let size = format_bytes(b.size);
+                let name_restore = b.name.clone();
+                let name_delete = b.name.clone();
                 let kind = b.kind.clone();
-                let modified = b.modified.clone();
+                let is_auto = kind == "auto";
+                let friendly = friendly_backup_name(&b.name, &kind);
+                let sub = format!("{} · {}", friendly_time(b.modified_at, now), format_bytes(b.size));
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap(px(3.))
                     .w_full()
-                    .px(px(12.))
-                    .py(px(7.))
+                    .px(px(14.))
+                    .py(px(8.))
                     .border_b_1()
                     .border_color(rule_soft())
-                    .child(div().flex_none().font_family(MONO).text_size(fs(9.)).text_color(ink()).flex_1().min_w(px(0.)).child(name.clone()))
-                    .child(chip(kind.clone()))
-                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).w(px(70.)).child(size))
-                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).w(px(110.)).child(modified))
                     .child(
                         div()
-                            .id(SharedString::from(format!("backup-restore-{id_restore}")))
-                            .px(px(8.))
-                            .py(px(3.))
-                            .rounded(px(3.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(24.))
+                            .h(px(24.))
+                            .rounded(px(4.))
                             .border_1()
-                            .border_color(rule())
+                            .border_color(rule_soft())
                             .bg(paper3())
-                            .font_family(MONO)
-                            .text_size(fs(8.))
-                            .text_color(ink())
-                            .cursor_pointer()
-                            .hover(|s| s.bg(paper2()))
-                            .child("Restaurar")
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.open_modal(
-                                    Modal::ConfirmRestore {
-                                        instance_id: id,
-                                        zip: path_restore.clone(),
-                                        name: name_restore.clone(),
-                                    },
-                                    window,
-                                    cx,
-                                );
-                            })),
+                            .text_color(navy())
+                            .text_size(fs(10.))
+                            .child("▤"),
                     )
                     .child(
                         div()
-                            .id(SharedString::from(format!("backup-delete-{name}")))
-                            .px(px(6.))
-                            .py(px(3.))
-                            .rounded(px(3.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(div().text_size(fs(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(friendly))
+                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(sub)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(170.))
                             .font_family(MONO)
-                            .text_size(fs(8.))
-                            .text_color(red())
-                            .cursor_pointer()
-                            .hover(|s| s.bg(err_bg()))
-                            .child("Borrar")
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                match ops::delete_backup(&path_delete) {
-                                    Ok(()) => {
-                                        this.state.log_event(Some(id), "info", &format!("Backup borrado: {name_delete}"));
-                                        this.state.toast_ok("Backup borrado");
-                                    }
-                                    Err(e) => this.state.toast_err(e),
-                                }
-                                cx.notify();
-                            })),
+                            .text_size(fs(8.5))
+                            .text_color(mute())
+                            .child(contents.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(56.))
+                            .child(pill(
+                                kind.clone(),
+                                if is_auto { warn_bg() } else { paper() },
+                                if is_auto { mute() } else { ink_soft() },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_1()
+                            .flex_none()
+                            .w(px(160.))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("backup-restore-{name_restore}")))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap_1()
+                                    .h(px(26.))
+                                    .px(px(10.))
+                                    .rounded(px(4.))
+                                    .bg(paper3())
+                                    .border_1()
+                                    .border_color(rule())
+                                    .font_family(MONO)
+                                    .text_size(fs(8.))
+                                    .text_color(ink())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(paper2()))
+                                    .child("↻ Restaurar")
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                        this.open_modal(
+                                            Modal::ConfirmRestore {
+                                                instance_id: id,
+                                                zip: path_restore.clone(),
+                                                name: name_restore.clone(),
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("backup-delete-{name_delete}")))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(24.))
+                                    .h(px(24.))
+                                    .rounded(px(4.))
+                                    .font_family(MONO)
+                                    .text_size(fs(8.))
+                                    .text_color(red())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(err_bg()))
+                                    .child("✕")
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                        match ops::delete_backup(&path_delete) {
+                                            Ok(()) => {
+                                                this.state.log_event(Some(id), "info", &format!("Backup borrado: {name_delete}"));
+                                                this.state.toast_ok("Backup borrado");
+                                            }
+                                            Err(e) => this.state.toast_err(e),
+                                        }
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                     .into_any_element()
             })
             .collect();
 
-        let table = div()
+        let table_card = card()
+            .w_full()
+            .flex_none()
+            .child(table_header)
+            .when(rows.is_empty(), |d| {
+                d.child(
+                    div()
+                        .px(px(14.))
+                        .py(px(18.))
+                        .text_size(fs(9.5))
+                        .text_color(mute())
+                        .child("Todavía no hay backups. Crea uno manual o programa copias automáticas en Programaciones."),
+                )
+            })
+            .children(rows);
+
+        // ---- LATERAL: ALMACENAMIENTO / POLÍTICA ----
+        let total_with_instance = total_size.saturating_add(disk_bytes);
+        let fill = if total_with_instance > 0 {
+            (total_size as f32 / total_with_instance as f32).clamp(0.06, 1.0)
+        } else {
+            0.06
+        };
+        let daily_label = self
+            .state
+            .schedules
+            .iter()
+            .find(|s| s.instance_id == id && s.kind == ScheduleKind::Backup)
+            .map(|s| format!("{} · {}", s.schedule_label(), if s.enabled { "activo" } else { "pausado" }))
+            .unwrap_or_else(|| "sin programar".to_string());
+        let before_deploy_label = if self.state.prefs.backup_before_deploy {
+            "automático"
+        } else {
+            "desactivado"
+        };
+        let policy_rows: Vec<Div> = vec![
+            kv_row("Antes de desplegar", before_deploy_label),
+            kv_row("Diario", daily_label),
+            kv_row("Al detener", "manual".to_string()),
+        ];
+        let rail = div()
             .flex()
             .flex_col()
             .gap_2()
-            .flex_1()
-            .min_w(px(0.))
+            .flex_none()
+            .w(px(236.))
+            .h_full()
+            .px(px(14.))
+            .py(px(12.))
+            .bg(paper2())
+            .border_l_1()
+            .border_color(rule())
+            .overflow_hidden()
+            .child(label_section("ALMACENAMIENTO"))
+            .child(
+                div()
+                    .font_family(DISPLAY)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(fs(15.))
+                    .text_color(ink())
+                    .child(format!("{} en {} copias", format_bytes(total_size), backups.len())),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(6.))
+                    .rounded(px(3.))
+                    .bg(rule_soft())
+                    .child(div().w(gpui::relative(fill)).h(px(6.)).rounded(px(3.)).bg(navy())),
+            )
+            .child(
+                div()
+                    .font_family(MONO)
+                    .text_size(fs(7.5))
+                    .text_color(mute())
+                    .child(format!(
+                        "instancia {dir_size} · retención {retention} copias automáticas",
+                    )),
+            )
+            .child(div().pt(px(4.)).child(hrule_soft()))
+            .child(label_section("POLÍTICA"))
+            .children(policy_rows)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
                     .w_full()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(eyebrow(format!("BACKUPS DE {} · {}", inst.name.to_uppercase(), backups.len()), navy()))
-                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("zip con todo el contenido de la carpeta de la instancia")),
-                    )
+                    .py(px(5.))
+                    .child(div().text_size(fs(9.5)).text_color(mute()).child("Retención"))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .child(btn_primary(
-                                "backup-create",
-                                "+ Crear backup ahora",
-                                cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    this.state.spawn_backup(id, "manual");
-                                    this.state.toast_ok("Creando backup en segundo plano…");
+                            .gap_1()
+                            .child(btn_ghost(
+                                "retention-minus",
+                                "−",
+                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    let next = crate::prefs::clamp_backup_retention(this.state.prefs.backup_retention.saturating_sub(1));
+                                    this.state.prefs.backup_retention = next;
+                                    this.state.persist_prefs();
                                     cx.notify();
                                 }),
                             ))
-                            .child(btn_secondary(
-                                "backup-program",
-                                "◷ Programar copias",
-                                cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    this.inst_sub = InstSub::Programaciones;
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_center()
+                                    .w(px(22.))
+                                    .font_family(MONO)
+                                    .text_size(fs(9.))
+                                    .text_color(ink())
+                                    .child(retention.to_string()),
+                            )
+                            .child(btn_ghost(
+                                "retention-plus",
+                                "＋",
+                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    let next = crate::prefs::clamp_backup_retention(this.state.prefs.backup_retention + 1);
+                                    this.state.prefs.backup_retention = next;
+                                    this.state.persist_prefs();
                                     cx.notify();
                                 }),
                             )),
                     ),
             )
+            .child(div().flex_1())
             .child(
-                card()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .w_full()
-                    .overflow_hidden()
-                    .when(rows.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .p(px(18.))
-                                .text_size(fs(10.))
-                                .text_color(mute())
-                                .child("Todavía no hay backups. Crea uno manual o programa copias automáticas en Programaciones."),
-                        )
-                    })
-                    .child(div().id("backup-list").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().children(rows)),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p(px(10.))
+                    .rounded(px(4.))
+                    .bg(paper3())
+                    .border_1()
+                    .border_color(rule_soft())
+                    .child(eyebrow("ANTES DE RESTAURAR", navy()))
+                    .child(
+                        div()
+                            .text_size(fs(9.))
+                            .text_color(ink_soft())
+                            .child("Restaurar sustituye todo el contenido actual de la instancia (config, plugins y mundo). Detenla antes si está en marcha."),
+                    ),
             );
 
-        let retention = self.state.prefs.backup_retention;
-        let side = div()
+        let left = div()
+            .id("backups-left")
             .flex()
             .flex_col()
             .gap_3()
-            .w(px(250.))
-            .flex_none()
-            .child(
-                card_pad()
-                    .gap_2()
-                    .child(label_section("ESPACIO"))
-                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(fs(19.)).text_color(navy()).child(format_bytes(total_size)))
-                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(format!("en {} backups · instancia {dir_size}", backups.len())))
-                    .child(hrule_soft())
-                    .child(label_section("POLÍTICA"))
-                    .child(div().text_size(fs(9.5)).text_color(ink_soft()).child("Los backups se guardan en backups/<instancia>/ como zip. El origen se marca como manual o auto."))
-                    .child(div().text_size(fs(9.5)).text_color(ink_soft()).child("Se recomienda detener la instancia antes de restaurar o desplegar. La restauración sustituye todo el contenido actual.")),
-            )
-            .child(
-                card_pad()
-                    .gap_2()
-                    .child(label_section("RETENCIÓN"))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .w_full()
-                            .child(div().text_size(fs(9.5)).text_color(ink_soft()).child("Copias automáticas a conservar"))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(btn_ghost(
-                                        "retention-minus",
-                                        "−",
-                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                            let next = crate::prefs::clamp_backup_retention(this.state.prefs.backup_retention.saturating_sub(1));
-                                            this.state.prefs.backup_retention = next;
-                                            this.state.persist_prefs();
-                                            cx.notify();
-                                        }),
-                                    ))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .justify_center()
-                                            .w(px(24.))
-                                            .font_family(MONO)
-                                            .text_size(fs(11.))
-                                            .text_color(ink())
-                                            .child(retention.to_string()),
-                                    )
-                                    .child(btn_ghost(
-                                        "retention-plus",
-                                        "＋",
-                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                            let next = crate::prefs::clamp_backup_retention(this.state.prefs.backup_retention + 1);
-                                            this.state.prefs.backup_retention = next;
-                                            this.state.persist_prefs();
-                                            cx.notify();
-                                        }),
-                                    )),
-                            ),
-                    )
-                    .child(div().text_size(fs(9.)).text_color(mute()).child("Al superar el límite se borran las copias automáticas más antiguas. Los backups manuales nunca se borran solos.")),
-            );
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .child(table_card);
 
         div()
             .flex()
-            .flex_row()
+            .flex_col()
             .gap_3()
             .flex_1()
             .min_h(px(0.))
             .w_full()
-            .child(table)
-            .child(side)
+            .child(header)
+            .child(info_line)
+            .child(div().flex().flex_row().gap_3().flex_1().min_h(px(0.)).w_full().child(left).child(rail))
             .into_any_element()
     }
 
@@ -3691,4 +3854,30 @@ fn short_event_title(message: &str) -> String {
         out.push('…');
     }
     out
+}
+
+fn friendly_backup_name(file_name: &str, kind: &str) -> String {
+    let label = if kind == "auto" { "auto" } else { "manual" };
+    let stem = file_name.strip_suffix(".zip").unwrap_or(file_name);
+    let parts: Vec<&str> = stem.split('-').collect();
+    if parts.len() >= 2 && parts[0].len() == 8 && parts[1].len() == 6 {
+        return format!(
+            "{label} · {}/{}/{} {}:{}",
+            &parts[0][6..8],
+            &parts[0][4..6],
+            &parts[0][0..4],
+            &parts[1][0..2],
+            &parts[1][2..4]
+        );
+    }
+    format!("{label} · {stem}")
+}
+
+fn friendly_time(at: std::time::SystemTime, now: chrono::DateTime<chrono::Local>) -> String {
+    let dt: chrono::DateTime<chrono::Local> = at.into();
+    if dt.date_naive() == now.date_naive() {
+        format!("hoy {}", dt.format("%H:%M"))
+    } else {
+        dt.format("%d/%m %H:%M").to_string()
+    }
 }
