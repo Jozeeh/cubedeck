@@ -462,20 +462,21 @@ mod tests {
         assert!(defaults.root.is_none());
         assert_eq!(defaults.default_kind, "paper");
 
-        let mut settings = Settings::default();
-        settings.root = Some("C:\\CubeDeck".into());
-        settings.default_java = "C:\\Java\\bin\\java.exe".into();
-        settings.max_memory_mb = 12288;
-        settings.default_memory_mb = 3072;
-        settings.default_flags = "-XX:+UseZGC".into();
-        settings.default_kind = "fabric".into();
-        settings.default_version = "1.21.4".into();
-        settings.accept_eula = true;
-        settings.open_console_on_start = false;
-        settings.stop_all_on_close = false;
-        settings.disable_suffix_plugin = "off".into();
-        settings.disable_suffix_mod = "parked".into();
-        settings.share_jars = false;
+        let mut settings = Settings {
+            root: Some("C:\\CubeDeck".into()),
+            default_java: "C:\\Java\\bin\\java.exe".into(),
+            max_memory_mb: 12288,
+            default_memory_mb: 3072,
+            default_flags: "-XX:+UseZGC".into(),
+            default_kind: "fabric".into(),
+            default_version: "1.21.4".into(),
+            accept_eula: true,
+            open_console_on_start: false,
+            stop_all_on_close: false,
+            disable_suffix_plugin: "off".into(),
+            disable_suffix_mod: "parked".into(),
+            share_jars: false,
+        };
         store.save_settings(&settings).unwrap();
         assert_eq!(store.load_settings().unwrap(), settings);
 
@@ -560,8 +561,10 @@ mod tests {
             let mut p = Project::new("demo", "demo");
             p.id = 7;
             store.save_project(&p).unwrap();
-            let mut settings = Settings::default();
-            settings.root = Some("C:\\CubeDeck".into());
+            let settings = Settings {
+                root: Some("C:\\CubeDeck".into()),
+                ..Settings::default()
+            };
             store.save_settings(&settings).unwrap();
             store.close().unwrap();
         }
