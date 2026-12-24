@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use gpui::prelude::*;
 use gpui::{div, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
 
-use super::home::{kind_version, provider_label, state_color};
+use super::home::{kind_version, state_color};
 use super::widgets::*;
 use crate::state::stamp_for;
 use super::*;
@@ -311,7 +311,16 @@ impl CubeDeck {
                 let state_label = inst.state.label().to_string();
                 let state_col = state_color(inst.state);
                 let name = inst.name.clone();
-                let kind = provider_label(inst);
+                let lower_jar = inst.jar.to_ascii_lowercase();
+                let lower_name = inst.name.to_ascii_lowercase();
+                let kind = if lower_jar.contains("velocity")
+                    || lower_name.contains("velocity")
+                    || lower_name.contains("proxy")
+                {
+                    "Proxy".to_string()
+                } else {
+                    "Backend".to_string()
+                };
                 let kv = kind_version(inst);
                 let port = inst.port;
                 let play_glyph = if active { "■" } else { "▶" };
@@ -662,7 +671,7 @@ impl CubeDeck {
                             .text_size(fs(8.))
                             .text_color(console_info())
                             .cursor_pointer()
-                            .child("abrir pestaña")
+                            .child("abrir pestaña logs")
                             .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
                                 this.project_sub = ProjectSub::Consolas;
                                 cx.notify();
