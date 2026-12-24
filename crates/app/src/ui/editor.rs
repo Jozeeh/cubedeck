@@ -118,6 +118,7 @@ impl CubeDeck {
             path: Some(path),
             saved: text.clone(),
             last_error: None,
+            collapsed: std::collections::HashSet::new(),
         };
         self.inputs.insert(Field::Editor, InputBuf::new(text));
         self.focus_field = Some(Field::Editor);
@@ -205,9 +206,13 @@ impl CubeDeck {
         if self.save_editor(cx) {
             if let Some(id) = self.editor.instance_id {
                 if self.state.running.contains_key(&id) {
-                    match self.state.send_command(id, "reload confirm") {
-                        Ok(()) => self.state.toast_ok("Guardado y recarga en caliente enviada (reload confirm)."),
-                        Err(e) => self.state.toast_err(e),
+                    if self.state.prefs.editor_hot_reload {
+                        match self.state.send_command(id, "reload confirm") {
+                            Ok(()) => self.state.toast_ok("Guardado y recarga en caliente enviada (reload confirm)."),
+                            Err(e) => self.state.toast_err(e),
+                        }
+                    } else {
+                        self.state.toast_ok("Guardado. Hot-reload desactivado: los cambios se aplicarán al reiniciar.");
                     }
                 } else {
                     self.state.toast_ok("Guardado. La instancia no está en marcha: se aplicará al arrancar.");
@@ -281,7 +286,6 @@ impl CubeDeck {
         let row = div()
             .flex()
             .items_start()
-            .w_full()
             .font_family(MONO)
             .text_size(fs(10.))
             .when(error_line == Some(line_no), |d| d.bg(err_bg()));
@@ -483,7 +487,7 @@ impl CubeDeck {
                     )),
             );
 
-        // Cuerpo del editor
+        // Cuerpo del editor con plegado de bloques YAML.
         let editor_buf = self.inputs.get(&Field::Editor).cloned().unwrap_or_default();
         let cursor_line = {
             let mut c = editor_buf.cursor.min(text.len());
@@ -493,18 +497,74 @@ impl CubeDeck {
             text[..c].matches('\n').count()
         };
         let caret_visible = self.focus_field == Some(Field::Editor) && self.caret_on;
-        let line_els: Vec<Div> = lines
-            .iter()
-            .enumerate()
-            .map(|(i, line)| {
-                let mut el = Self::editor_line(line, error_line, i + 1);
-                el = el.text_size(fs(font_size));
-                if i == cursor_line && caret_visible {
-                    el = el.child(caret_bar(ink()));
+        let fold_map = fold_ranges(&lines);
+        let mut folded_count = 0usize;
+        let mut line_els: Vec<Div> = Vec::new();
+        let mut i = 0usize;
+        while i < lines.len() {
+            let fold_end = fold_map.get(&i).copied();
+            let is_collapsed = fold_end.is_some() && self.editor.collapsed.contains(&i);
+            let fold_marker: AnyElement = if let Some(end) = fold_end {
+                let line_idx = i;
+                let count = end - i;
+                div()
+                    .id(SharedString::from(format!("fold-{line_idx}")))
+                    .flex_none()
+                    .w(px(18.))
+                    .flex()
+                    .justify_center()
+                    .font_family(MONO)
+                    .text_size(fs(8.5))
+                    .text_color(navy())
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(ink()))
+                    .child(if is_collapsed { format!("▸{count}") } else { "▾".to_string() })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        if !this.editor.collapsed.remove(&line_idx) {
+                            this.editor.collapsed.insert(line_idx);
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            } else {
+                div().flex_none().w(px(18.)).into_any_element()
+            };
+            let mut el = Self::editor_line(lines[i], error_line, i + 1);
+            el = el.text_size(fs(font_size));
+            el = el.flex_1().min_w(px(0.));
+            if i == cursor_line && caret_visible && !is_collapsed {
+                el = el.child(caret_bar(ink()));
+            }
+            line_els.push(
+                div()
+                    .flex()
+                    .items_start()
+                    .w_full()
+                    .child(fold_marker)
+                    .child(el),
+            );
+            if is_collapsed {
+                if let Some(end) = fold_end {
+                    let hidden = end - i;
+                    folded_count += hidden;
+                    line_els.push(
+                        div()
+                            .flex()
+                            .items_center()
+                            .w_full()
+                            .pl(px(48.))
+                            .py(px(1.))
+                            .font_family(MONO)
+                            .text_size(fs(8.))
+                            .text_color(mute())
+                            .child(format!("… {hidden} líneas plegadas (clic en ▸ para mostrar)")),
+                    );
+                    i = end + 1;
+                    continue;
                 }
-                el
-            })
-            .collect();
+            }
+            i += 1;
+        }
         let editor_scroll = div()
             .id("editor-scroll")
             .flex()
@@ -543,14 +603,21 @@ impl CubeDeck {
                     .font_family(MONO)
                     .text_size(fs(8.))
                     .text_color(mute())
-                    .child(format!(
-                        "{line_count} líneas · {} claves · Ctrl+S guarda · Ctrl+V pega",
-                        validation
+                    .child({
+                        let keys_label = validation
                             .as_ref()
                             .and_then(|v| v.as_ref().ok())
                             .map(|k| k.to_string())
-                            .unwrap_or_else(|| "?".into())
-                    ))
+                            .unwrap_or_else(|| "?".into());
+                        let fold_part = if folded_count > 0 {
+                            format!(" · {folded_count} líneas plegadas")
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "{line_count} líneas · {keys_label} claves{fold_part} · Ctrl+S guarda · Ctrl+V pega"
+                        )
+                    })
                     .child(format!("cursor: byte {}", self.inputs.get(&Field::Editor).map(|b| b.cursor).unwrap_or(0))),
             );
 
@@ -606,6 +673,7 @@ impl CubeDeck {
             ),
         };
         let reload_path = path.clone();
+        let schema = schema_fields(format, &text);
         let right = div()
             .flex()
             .flex_col()
@@ -632,6 +700,31 @@ impl CubeDeck {
                 card_pad()
                     .w_full()
                     .gap_1()
+                    .child(label_section(format!("CAMPOS DEL ESQUEMA · {}", schema.len())))
+                    .when(schema.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(fs(9.))
+                                .text_color(mute())
+                                .child("Sin campos detectados en este documento (o el formato no es YAML, JSON, TOML o properties)."),
+                        )
+                    })
+                    .children(schema.iter().take(14).map(|(k, v)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .w_full()
+                            .py(px(1.))
+                            .child(div().font_family(MONO).text_size(fs(8.5)).text_color(navy()).child(k.clone()))
+                            .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).child(v.clone()))
+                    })),
+            )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
                     .child(label_section("ARCHIVO"))
                     .child(kv_row("Ruta", file_name.clone()))
                     .child(kv_row("Formato", format.as_str()))
@@ -642,8 +735,53 @@ impl CubeDeck {
                 card_pad()
                     .w_full()
                     .gap_1()
+                    .child(label_section("HOT-RELOAD AL GUARDAR"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .w_full()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(fs(9.))
+                                    .text_color(ink_soft())
+                                    .child("Recarga sólo el plugin (reload confirm), no el servidor"),
+                            )
+                            .child(
+                                div()
+                                    .id("editor-hot-reload")
+                                    .flex()
+                                    .items_center()
+                                    .w(px(36.))
+                                    .h(px(18.))
+                                    .rounded(px(9.))
+                                    .bg(if self.state.prefs.editor_hot_reload { navy() } else { rule_soft() })
+                                    .cursor_pointer()
+                                    .child(
+                                        div()
+                                            .w(px(12.))
+                                            .h(px(12.))
+                                            .rounded(px(6.))
+                                            .bg(paper3())
+                                            .ml(if self.state.prefs.editor_hot_reload { px(21.) } else { px(3.) }),
+                                    )
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.state.prefs.editor_hot_reload = !this.state.prefs.editor_hot_reload;
+                                        this.state.persist_prefs();
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
                     .child(label_section("ATAJOS"))
-                    .child(div().text_size(fs(9.5)).text_color(ink_soft()).child("Ctrl+S guarda y valida. Ctrl+V pega desde el portapapeles. Enter añade una línea; Tab inserta dos espacios.")),
+                    .child(div().text_size(fs(9.5)).text_color(ink_soft()).child("Ctrl+S guarda y valida. Ctrl+V pega desde el portapapeles. Enter añade una línea; Tab inserta dos espacios. Pulsa ▾/▸ para plegar bloques.")),
             )
             .child(div().flex_1())
             .child(btn_secondary(
@@ -657,6 +795,176 @@ impl CubeDeck {
             ));
 
         div().flex().flex_row().flex_1().min_h(px(0.)).w_full().child(left).child(center).child(right)
+    }
+}
+
+/// Rangos plegables de un documento YAML: líneas que abren un bloque `clave:`
+/// con al menos una línea hija más indentada.
+fn fold_ranges(lines: &[&str]) -> std::collections::HashMap<usize, usize> {
+    fn indent_of(line: &str) -> usize {
+        line.chars().take_while(|c| *c == ' ' || *c == '\t').count()
+    }
+    let mut map = std::collections::HashMap::new();
+    for i in 0..lines.len() {
+        let trimmed = lines[i].trim();
+        if !trimmed.ends_with(':') || trimmed.starts_with('#') || trimmed.is_empty() {
+            continue;
+        }
+        let base = indent_of(lines[i]);
+        let mut end = i;
+        for (j, l) in lines.iter().enumerate().skip(i + 1) {
+            if l.trim().is_empty() {
+                continue;
+            }
+            if indent_of(l) > base {
+                end = j;
+            } else {
+                break;
+            }
+        }
+        if end > i {
+            map.insert(i, end);
+        }
+    }
+    map
+}
+
+fn short_value(raw: &str) -> String {
+    let cleaned = raw.replace('\n', " ");
+    let trimmed = cleaned.trim();
+    let mut out: String = trimmed.chars().take(22).collect();
+    if trimmed.chars().count() > 22 {
+        out.push('…');
+    }
+    out
+}
+
+/// Campos del documento (rutas de clave y valor actual) para el panel de
+/// esquema del editor. No pretende validar el esquema de cada plugin.
+fn schema_fields(format: cfg::Format, text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    match format {
+        cfg::Format::Yaml | cfg::Format::Yml => {
+            if let Ok(serde_yaml::Value::Mapping(map)) =
+                serde_yaml::from_str::<serde_yaml::Value>(text)
+            {
+                for (k, v) in map {
+                    let key = match k {
+                        serde_yaml::Value::String(s) => s,
+                        other => format!("{other:?}"),
+                    };
+                    collect_schema_yaml(&key, &v, &mut out, 1);
+                }
+            }
+        }
+        cfg::Format::Json => {
+            if let Ok(serde_json::Value::Object(map)) =
+                serde_json::from_str::<serde_json::Value>(text)
+            {
+                for (k, v) in map {
+                    collect_schema_json(&k, &v, &mut out, 1);
+                }
+            }
+        }
+        cfg::Format::Toml => {
+            if let Ok(toml::Value::Table(table)) = toml::from_str::<toml::Value>(text) {
+                for (k, v) in table {
+                    collect_schema_toml(&k, &v, &mut out, 1);
+                }
+            }
+        }
+        cfg::Format::Properties => {
+            for (k, v) in mc::Properties::parse(text).entries() {
+                out.push((k.to_string(), short_value(v)));
+            }
+        }
+        cfg::Format::Unknown => {}
+    }
+    out.truncate(30);
+    out
+}
+
+fn collect_schema_yaml(
+    prefix: &str,
+    value: &serde_yaml::Value,
+    out: &mut Vec<(String, String)>,
+    depth: usize,
+) {
+    match value {
+        serde_yaml::Value::Mapping(m) if depth < 3 => {
+            for (k, v) in m {
+                let key = match k {
+                    serde_yaml::Value::String(s) => s.clone(),
+                    other => format!("{other:?}"),
+                };
+                collect_schema_yaml(&format!("{prefix}.{key}"), v, out, depth + 1);
+            }
+        }
+        serde_yaml::Value::Sequence(seq) => {
+            if seq.iter().any(|x| x.is_mapping() || x.is_sequence()) {
+                for item in seq.iter().take(4) {
+                    collect_schema_yaml(&format!("{prefix}.*"), item, out, depth + 1);
+                }
+            } else {
+                out.push((prefix.to_string(), format!("[{}]", seq.len())));
+            }
+        }
+        serde_yaml::Value::String(s) => out.push((prefix.to_string(), short_value(s))),
+        serde_yaml::Value::Bool(b) => out.push((prefix.to_string(), b.to_string())),
+        serde_yaml::Value::Number(n) => out.push((prefix.to_string(), n.to_string())),
+        serde_yaml::Value::Null => out.push((prefix.to_string(), "null".to_string())),
+        other => out.push((prefix.to_string(), short_value(&format!("{other:?}")))),
+    }
+}
+
+fn collect_schema_json(
+    prefix: &str,
+    value: &serde_json::Value,
+    out: &mut Vec<(String, String)>,
+    depth: usize,
+) {
+    match value {
+        serde_json::Value::Object(m) if depth < 3 => {
+            for (k, v) in m {
+                collect_schema_json(&format!("{prefix}.{k}"), v, out, depth + 1);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            if items.iter().any(|x| x.is_object() || x.is_array()) {
+                for item in items.iter().take(4) {
+                    collect_schema_json(&format!("{prefix}.*"), item, out, depth + 1);
+                }
+            } else {
+                out.push((prefix.to_string(), format!("[{}]", items.len())));
+            }
+        }
+        serde_json::Value::String(s) => out.push((prefix.to_string(), short_value(s))),
+        other => out.push((prefix.to_string(), short_value(&other.to_string()))),
+    }
+}
+
+fn collect_schema_toml(
+    prefix: &str,
+    value: &toml::Value,
+    out: &mut Vec<(String, String)>,
+    depth: usize,
+) {
+    match value {
+        toml::Value::Table(t) if depth < 3 => {
+            for (k, v) in t {
+                collect_schema_toml(&format!("{prefix}.{k}"), v, out, depth + 1);
+            }
+        }
+        toml::Value::Array(items) => {
+            if items.iter().any(|x| x.is_table() || x.is_array()) {
+                for item in items.iter().take(4) {
+                    collect_schema_toml(&format!("{prefix}.*"), item, out, depth + 1);
+                }
+            } else {
+                out.push((prefix.to_string(), format!("[{}]", items.len())));
+            }
+        }
+        other => out.push((prefix.to_string(), short_value(&other.to_string()))),
     }
 }
 
@@ -682,5 +990,44 @@ mod tests {
         assert_eq!(apply_eol("a\r\nb\r\n", "lf"), "a\nb\n");
         assert_eq!(apply_eol("a\nb\n", "crlf"), "a\r\nb\r\n");
         assert_eq!(apply_eol("a\r\nb", "crlf"), "a\r\nb");
+    }
+}
+
+#[cfg(test)]
+mod schema_tests {
+    use super::*;
+
+    #[test]
+    fn fold_ranges_detect_yaml_blocks() {
+        let text = "settings:\n  velocity:\n    enabled: true\n  paper:\n    max-players: 20\nplayers:\n  - alias: Alex\n    rank: admin\nmotd: hola\n";
+        let lines: Vec<&str> = text.lines().collect();
+        let ranges = fold_ranges(&lines);
+        assert_eq!(ranges.get(&0), Some(&4));
+        assert_eq!(ranges.get(&1), Some(&2));
+        assert_eq!(ranges.get(&3), Some(&4));
+        assert_eq!(ranges.get(&5), Some(&7));
+        assert_eq!(ranges.get(&8), None);
+        assert_eq!(ranges.get(&9), None);
+    }
+
+    #[test]
+    fn schema_fields_lists_yaml_json_and_properties() {
+        let yaml = "settings:\n  velocity:\n    enabled: true\nstorage:\n  type: sqlite\nrewards:\n  tiers:\n    bronze: 120\n    gold: 480\n";
+        let fields = schema_fields(cfg::Format::Yaml, yaml);
+        let keys: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(keys.contains(&"settings.velocity.enabled"));
+        assert!(keys.contains(&"storage.type"));
+        assert!(keys.contains(&"rewards.tiers.bronze"));
+        let bronze = fields.iter().find(|(k, _)| k == "rewards.tiers.bronze").unwrap();
+        assert_eq!(bronze.1, "120");
+
+        let json = r#"{"a": {"b": 1}, "list": [{"x": "y"}]}"#;
+        let fields = schema_fields(cfg::Format::Json, json);
+        let keys: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(keys.contains(&"a.b"));
+        assert!(keys.contains(&"list.*.x"));
+
+        let props = schema_fields(cfg::Format::Properties, "motd=Hola\nserver-port=25565\n");
+        assert_eq!(props, vec![("motd".into(), "Hola".into()), ("server-port".into(), "25565".into())]);
     }
 }

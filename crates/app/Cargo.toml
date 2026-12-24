@@ -19,6 +19,8 @@ jars.workspace = true
 cfg.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml.workspace = true
+toml.workspace = true
 raw-window-handle = "0.6"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }

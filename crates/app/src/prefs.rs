@@ -25,6 +25,7 @@ pub struct Prefs {
     pub console_buffer: u32,
     pub console_default_split: bool,
     pub save_session_on_stop: bool,
+    pub editor_hot_reload: bool,
 }
 
 impl Default for Prefs {
@@ -50,6 +51,7 @@ impl Default for Prefs {
             console_buffer: 8000,
             console_default_split: false,
             save_session_on_stop: false,
+            editor_hot_reload: true,
         }
     }
 }
@@ -210,6 +212,7 @@ pub fn parse_prefs(text: &str) -> Prefs {
             }
             "console_default_split" => prefs.console_default_split = parse_bool(value, false),
             "save_session_on_stop" => prefs.save_session_on_stop = parse_bool(value, false),
+            "editor_hot_reload" => prefs.editor_hot_reload = parse_bool(value, true),
             _ => {}
         }
     }
@@ -248,6 +251,7 @@ pub fn render_prefs(prefs: &Prefs) -> String {
     out.push_str(&format!("console_buffer={}\n", clamp_console_buffer(prefs.console_buffer)));
     out.push_str(&format!("console_default_split={}\n", prefs.console_default_split));
     out.push_str(&format!("save_session_on_stop={}\n", prefs.save_session_on_stop));
+    out.push_str(&format!("editor_hot_reload={}\n", prefs.editor_hot_reload));
     out
 }
 
@@ -290,6 +294,7 @@ mod tests {
             console_buffer: 12000,
             console_default_split: true,
             save_session_on_stop: true,
+            editor_hot_reload: false,
         };
         save_prefs_to(&path, &prefs).unwrap();
         assert_eq!(load_prefs_from(&path), prefs);
@@ -320,7 +325,7 @@ mod tests {
         assert_eq!(prefs.ui_scale, 1.5);
         assert_eq!(prefs.theme, "papel");
         assert_eq!(prefs.text_scale, 1.0);
-        assert_eq!(render_prefs(&prefs), "# CubeDeck · preferencias locales\nconsole_autoscroll=true\neditor_font_size=13\nui_scale=1.50\ntext_scale=1.00\ntheme=papel\nconfirm_delete=true\nbackup_before_deploy=true\nremove_jar_after_copy=false\nbackup_retention=10\ncheck_updates_on_start=true\nupdate_channel=estable\neditor_autosave=false\neditor_eol=lf\neditor_validate_live=true\nconsole_buffer=8000\nconsole_default_split=false\nsave_session_on_stop=false\n");
+        assert_eq!(render_prefs(&prefs), "# CubeDeck · preferencias locales\nconsole_autoscroll=true\neditor_font_size=13\nui_scale=1.50\ntext_scale=1.00\ntheme=papel\nconfirm_delete=true\nbackup_before_deploy=true\nremove_jar_after_copy=false\nbackup_retention=10\ncheck_updates_on_start=true\nupdate_channel=estable\neditor_autosave=false\neditor_eol=lf\neditor_validate_live=true\nconsole_buffer=8000\nconsole_default_split=false\nsave_session_on_stop=false\neditor_hot_reload=true\n");
         let clamped = parse_prefs("ui_scale=99\n");
         assert_eq!(clamped.ui_scale, UI_SCALE_MAX);
         let broken = parse_prefs("ui_scale=grande\n");

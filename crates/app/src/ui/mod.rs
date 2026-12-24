@@ -223,6 +223,7 @@ pub struct EditorState {
     pub path: Option<PathBuf>,
     pub saved: String,
     pub last_error: Option<String>,
+    pub collapsed: std::collections::HashSet<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
