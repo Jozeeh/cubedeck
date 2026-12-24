@@ -349,28 +349,23 @@ impl CubeDeck {
                                 cx.notify();
                                 return;
                             }
-                            let Some(folder) = rfd::FileDialog::new()
-                                .set_title("Elegir nueva carpeta raíz")
-                                .pick_folder()
-                            else {
-                                return;
-                            };
-                            match this.state.open_root(folder) {
-                                Ok(()) => {
-                                    this.tabs = vec![Tab::Home];
-                                    this.active = Tab::Home;
-                                    this.active_project = None;
-                                    this.active_instance = None;
-                                    this.editor = EditorState::default();
-                                    this.focus_field = None;
-                                    this.sync_settings_inputs();
-                                    this.sync_project_inputs();
-                                    let root = this.state.root.clone().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-                                    this.state.toast_ok(format!("Carpeta raíz cambiada a {root}"));
+                            this.pick_folder("Elegir carpeta raíz", cx, |this, folder, _cx| {
+                                match this.state.open_root(folder) {
+                                    Ok(()) => {
+                                        this.tabs = vec![Tab::Home];
+                                        this.active = Tab::Home;
+                                        this.active_project = None;
+                                        this.active_instance = None;
+                                        this.editor = EditorState::default();
+                                        this.focus_field = None;
+                                        this.sync_settings_inputs();
+                                        this.sync_project_inputs();
+                                        let root = this.state.root.clone().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+                                        this.state.toast_ok(format!("Carpeta raíz cambiada a {root}"));
+                                    }
+                                    Err(e) => this.state.toast_err(e),
                                 }
-                                Err(e) => this.state.toast_err(e),
-                            }
-                            cx.notify();
+                            });
                         }),
                     )),
             )

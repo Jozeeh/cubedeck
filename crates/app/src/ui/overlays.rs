@@ -1396,14 +1396,10 @@ impl CubeDeck {
                                     "wiz-pick-jar",
                                     "Elegir un .jar del disco…",
                                     cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                        if let Some(file) = rfd::FileDialog::new()
-                                            .set_title("Elegir jar de servidor")
-                                            .add_filter("Java archive", &["jar"])
-                                            .pick_file()
-                                        {
+                                        this.pick_file("Elegir jar", cx, |this, file, _cx| {
                                             this.wizard.own_jar = Some(file);
-                                            cx.notify();
-                                        }
+                                            this.wizard.error = None;
+                                        });
                                     }),
                                 ))
                                 .child(div().font_family(MONO).text_size(px(9.)).text_color(mute()).child(own_jar_name)),

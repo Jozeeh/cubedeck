@@ -1021,21 +1021,19 @@ impl CubeDeck {
                         "files-upload",
                         "⇧ Subir archivo",
                         cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            let Some(file) = rfd::FileDialog::new().set_title("Subir archivo a la instancia").pick_file() else {
-                                return;
-                            };
-                            let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
-                                return;
-                            };
                             let dest_dir = dir_upload.clone();
-                            match fs::copy(&file, dest_dir.join(&name)) {
-                                Ok(_) => {
-                                    this.state.log_event(Some(id), "info", &format!("Archivo subido: {name}"));
-                                    this.state.toast_ok(format!("Subido: {name}"));
+                            this.pick_file("Subir archivo", cx, move |this, file, _cx| {
+                                let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                                    return;
+                                };
+                                match fs::copy(&file, dest_dir.join(&name)) {
+                                    Ok(_) => {
+                                        this.state.log_event(Some(id), "info", &format!("Archivo subido: {name}"));
+                                        this.state.toast_ok(format!("Subido: {name}"));
+                                    }
+                                    Err(e) => this.state.toast_err(format!("No se pudo subir: {e}")),
                                 }
-                                Err(e) => this.state.toast_err(format!("No se pudo subir: {e}")),
-                            }
-                            cx.notify();
+                            });
                         }),
                     )),
             );
@@ -1232,28 +1230,23 @@ impl CubeDeck {
             .collect();
 
         let upload = move |this: &mut CubeDeck, _: &ClickEvent, _window: &mut Window, cx: &mut Context<CubeDeck>| {
-            let Some(file) = rfd::FileDialog::new()
-                .set_title("Subir plugin (.jar)")
-                .add_filter("Plugin", &["jar"])
-                .pick_file()
-            else {
-                return;
-            };
-            let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
-                return;
-            };
-            if let Err(e) = fs::create_dir_all(&dir_for_upload) {
-                this.state.toast_err(format!("No se pudo crear la carpeta plugins: {e}"));
-            } else {
-                match fs::copy(&file, dir_for_upload.join(&name)) {
-                    Ok(_) => {
-                        this.state.log_event(Some(id), "info", &format!("Plugin subido: {name}"));
-                        this.state.toast_ok(format!("Plugin subido: {name}"));
+            let target = dir_for_upload.clone();
+            this.pick_file("Subir plugin", cx, move |this, file, _cx| {
+                let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                    return;
+                };
+                if let Err(e) = fs::create_dir_all(&target) {
+                    this.state.toast_err(format!("No se pudo crear la carpeta plugins: {e}"));
+                } else {
+                    match fs::copy(&file, target.join(&name)) {
+                        Ok(_) => {
+                            this.state.log_event(Some(id), "info", &format!("Plugin subido: {name}"));
+                            this.state.toast_ok(format!("Plugin subido: {name}"));
+                        }
+                        Err(e) => this.state.toast_err(format!("No se pudo copiar el plugin: {e}")),
                     }
-                    Err(e) => this.state.toast_err(format!("No se pudo copiar el plugin: {e}")),
                 }
-            }
-            cx.notify();
+            });
         };
 
         let dir_for_open = dir.clone();

@@ -88,17 +88,7 @@ impl CubeDeck {
             .collect()
     }
 
-    fn add_plugin_from_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = rfd::FileDialog::new()
-            .set_title("Añadir plugin (.jar)")
-            .add_filter("Plugin de Minecraft", &["jar"])
-            .pick_file()
-        else {
-            return;
-        };
-        let Some(file_name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
-            return;
-        };
+    fn add_plugin_from_disk(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.state.root.clone() else {
             return;
         };
@@ -123,33 +113,31 @@ impl CubeDeck {
             self.state.toast_err(format!("No se pudo crear la carpeta de plugins: {e}"));
             return;
         }
-        match fs::copy(&file, target_dir.join(&file_name)) {
-            Ok(_) => {
-                self.state.log_event(None, "info", &format!("Plugin añadido: {file_name} → {}", target_dir.display()));
-                self.state.toast_ok(format!("Plugin añadido: {file_name}"));
+        self.pick_file("Añadir plugin", cx, move |this, file, _cx| {
+            let Some(file_name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                return;
+            };
+            match fs::copy(&file, target_dir.join(&file_name)) {
+                Ok(_) => {
+                    this.state.log_event(None, "info", &format!("Plugin añadido: {file_name} → {}", target_dir.display()));
+                    this.state.toast_ok(format!("Plugin añadido: {file_name}"));
+                }
+                Err(e) => this.state.toast_err(format!("No se pudo copiar el plugin: {e}")),
             }
-            Err(e) => self.state.toast_err(format!("No se pudo copiar el plugin: {e}")),
-        }
-        let _ = window;
-        cx.notify();
+        });
     }
 
-    fn import_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(folder) = rfd::FileDialog::new()
-            .set_title("Importar carpeta de instancia")
-            .pick_folder()
-        else {
-            return;
-        };
-        match self.state.import_instance(&folder) {
-            Ok(id) => {
-                let name = self.instance_name(id);
-                self.state.toast_ok(format!("Instancia importada: {name}"));
-                self.open_instance(id, InstSub::Resumen, window, cx);
+    fn import_folder(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_folder("Importar instancia", cx, |this, folder, cx| {
+            match this.state.import_instance(&folder) {
+                Ok(id) => {
+                    let name = this.instance_name(id);
+                    this.state.toast_ok(format!("Instancia importada: {name}"));
+                    this.activate_instance(id, InstSub::Resumen, cx);
+                }
+                Err(e) => this.state.toast_err(e),
             }
-            Err(e) => self.state.toast_err(e),
-        }
-        cx.notify();
+        });
     }
 
     pub fn view_home(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {

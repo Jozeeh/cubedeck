@@ -16,9 +16,9 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, rgba, rgb, AnyElement, App, ClickEvent, Context, Div, FocusHandle,
-    FontWeight, KeyDownEvent, MouseButton, Render, ScrollHandle, SharedString, Task, Window,
-    WindowBounds, WindowOptions, TitlebarOptions, Bounds, size,
+    div, px, rgba, rgb, AnyElement, App, Bounds, ClickEvent, Context, Div, FocusHandle,
+    FontWeight, KeyDownEvent, MouseButton, PathPromptOptions, Render, ScrollHandle,
+    SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, size,
 };
 
 use crate::ops::{self, Warning};
@@ -588,6 +588,76 @@ impl CubeDeck {
         self.modal = Some(modal);
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Abre el diálogo nativo de GPUI para elegir una ruta y entrega el
+    /// resultado en el hilo de la interfaz. El diálogo corre en su propio hilo
+    /// con COM STA, así que no bloquea ni reentra el bucle de eventos.
+    pub fn pick_path(
+        &mut self,
+        options: PathPromptOptions,
+        cx: &mut Context<Self>,
+        on_pick: impl Fn(&mut CubeDeck, PathBuf, &mut Context<CubeDeck>) + 'static,
+    ) {
+        let receiver = cx.prompt_for_paths(options);
+        cx.spawn(async move |this, cx| {
+            let picked = match receiver.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) => None,
+                Ok(Err(e)) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.state
+                            .toast_err(format!("No se pudo abrir el diálogo: {e}"));
+                        cx.notify();
+                    });
+                    None
+                }
+                Err(_) => None,
+            };
+            if let Some(path) = picked {
+                let _ = this.update(cx, |this, cx| {
+                    on_pick(this, path, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn pick_folder(
+        &mut self,
+        prompt: &'static str,
+        cx: &mut Context<Self>,
+        on_pick: impl Fn(&mut CubeDeck, PathBuf, &mut Context<CubeDeck>) + 'static,
+    ) {
+        self.pick_path(
+            PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some(SharedString::from(prompt)),
+            },
+            cx,
+            on_pick,
+        );
+    }
+
+    pub fn pick_file(
+        &mut self,
+        prompt: &'static str,
+        cx: &mut Context<Self>,
+        on_pick: impl Fn(&mut CubeDeck, PathBuf, &mut Context<CubeDeck>) + 'static,
+    ) {
+        self.pick_path(
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some(SharedString::from(prompt)),
+            },
+            cx,
+            on_pick,
+        );
     }
 
     // -----------------------------------------------------------------
@@ -1442,13 +1512,11 @@ impl CubeDeck {
                                     .child(btn_secondary(
                                         "gate-browse",
                                         "Examinar…",
-                                        cx.listener(|this, _: &ClickEvent, window, cx| {
-                                            if let Some(folder) = rfd::FileDialog::new().set_title("Elegir carpeta raíz de CubeDeck").pick_folder() {
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            this.pick_folder("Elegir carpeta raíz", cx, |this, folder, _cx| {
                                                 this.set_text(Field::GateRoot, folder.to_string_lossy().to_string());
                                                 this.gate_error = None;
-                                                window.focus(&this.focus, cx);
-                                            }
-                                            cx.notify();
+                                            });
                                         }),
                                     )),
                             ),

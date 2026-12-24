@@ -798,31 +798,25 @@ impl CubeDeck {
                                 "lib-add-plugin",
                                 "＋ Añadir a biblioteca",
                                 cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                    let Some(file) = rfd::FileDialog::new()
-                                        .set_title("Añadir plugin a la biblioteca del proyecto")
-                                        .add_filter("Plugin", &["jar"])
-                                        .pick_file()
-                                    else {
-                                        return;
-                                    };
-                                    let Some(file_name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
-                                        return;
-                                    };
-                                    if let Some(p) = this.state.board.find_project(pid).cloned() {
-                                        let lib = this.project_library_dir(&p);
-                                        if let Err(e) = fs::create_dir_all(&lib) {
-                                            this.state.toast_err(format!("No se pudo crear la biblioteca: {e}"));
-                                        } else {
-                                            match fs::copy(&file, lib.join(&file_name)) {
-                                                Ok(_) => {
-                                                    this.state.log_event(Some(pid), "info", &format!("Plugin añadido a la biblioteca: {file_name}"));
-                                                    this.state.toast_ok(format!("Añadido a la biblioteca: {file_name}"));
+                                    this.pick_file("Añadir plugin", cx, move |this, file, _cx| {
+                                        let Some(file_name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                                            return;
+                                        };
+                                        if let Some(p) = this.state.board.find_project(pid).cloned() {
+                                            let lib = this.project_library_dir(&p);
+                                            if let Err(e) = fs::create_dir_all(&lib) {
+                                                this.state.toast_err(format!("No se pudo crear la biblioteca: {e}"));
+                                            } else {
+                                                match fs::copy(&file, lib.join(&file_name)) {
+                                                    Ok(_) => {
+                                                        this.state.log_event(Some(pid), "info", &format!("Plugin añadido a la biblioteca: {file_name}"));
+                                                        this.state.toast_ok(format!("Añadido a la biblioteca: {file_name}"));
+                                                    }
+                                                    Err(e) => this.state.toast_err(format!("No se pudo copiar: {e}")),
                                                 }
-                                                Err(e) => this.state.toast_err(format!("No se pudo copiar: {e}")),
                                             }
                                         }
-                                    }
-                                    cx.notify();
+                                    });
                                 }),
                             ))
                             .child(btn_primary(

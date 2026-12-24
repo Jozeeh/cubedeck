@@ -22,7 +22,6 @@ serde_json.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 walkdir = "2"
-rfd = "0.15"
 sysinfo = { version = "0.32", default-features = false, features = ["system"] }
 ureq = { version = "2", default-features = false, features = ["tls"] }
 sha2 = "0.10"
