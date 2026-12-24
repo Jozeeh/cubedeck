@@ -1415,7 +1415,22 @@ impl CubeDeck {
                     )),
             );
 
-        card()
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .w_full()
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(eyebrow("INSTANCIA · ARCHIVOS", navy()))
+                    .child(title("Archivos de la instancia", 24.)),
+            );
+        let body = card()
             .flex_1()
             .min_h(px(0.))
             .w_full()
@@ -1472,8 +1487,18 @@ impl CubeDeck {
                     .text_size(fs(8.))
                     .text_color(mute())
                     .child(format!("{count} elementos · {}", format_bytes(total_size)))
-                    .child("los .jar también se pueden copiar desde la vista Plugins"),
+                    .child("clic en un archivo para abrirlo en el editor integrado · los .jar se copian desde Plugins"),
             )
+            .into_any_element();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .child(header)
+            .child(body)
             .into_any_element()
     }
 
@@ -3934,7 +3959,22 @@ impl CubeDeck {
                     .child(chip(ev.kind.clone()))
             })
             .collect();
-        card()
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .w_full()
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(eyebrow("INSTANCIA · ACTIVIDAD", navy()))
+                    .child(title("Actividad de la instancia", 24.)),
+            );
+        let body = card()
             .flex_1()
             .min_h(px(0.))
             .w_full()
@@ -3957,6 +3997,16 @@ impl CubeDeck {
                 d.child(div().p(px(18.)).text_size(fs(10.)).text_color(mute()).child("Sin eventos registrados para esta instancia."))
             })
             .child(div().id("inst-activity-list").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().children(rows))
+            .into_any_element();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .child(header)
+            .child(body)
             .into_any_element()
     }
 }
