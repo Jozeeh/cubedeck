@@ -701,16 +701,52 @@ impl CubeDeck {
                     .children(console_rows),
             );
 
+        let template_rows: Vec<AnyElement> = [
+            ("paper", "Paper survival", "1.21.4", "paper-1"),
+            ("velocity", "Velocity proxy", "3.4.0", "velocity-proxy"),
+            ("fabric", "Fabric mods", "1.21.1", "fabric-1"),
+            ("vanilla", "Servidor vacío", "1.21.4", "vanilla-1"),
+        ]
+        .into_iter()
+        .map(|(kind, label, version, base)| {
+            div()
+                .id(SharedString::from(format!("proj-template-{kind}")))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .w_full()
+                .px(px(6.))
+                .py(px(3.))
+                .rounded(px(3.))
+                .cursor_pointer()
+                .hover(|s| s.bg(paper3()))
+                .child(div().text_size(fs(8.5)).text_color(ink_soft()).child(label))
+                .child(div().font_family(MONO).text_size(fs(7.5)).text_color(mute()).child(version))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.start_new_wizard();
+                    this.wizard.kind = kind.to_string();
+                    this.set_text(Field::WizardVersion, version);
+                    this.wizard.project_id = Some(pid);
+                    let existing: Vec<String> =
+                        this.state.board.instances.iter().map(|i| i.name.clone()).collect();
+                    let unique = ops::unique_name(&existing, base);
+                    this.set_text(Field::WizardName, unique);
+                    this.open_modal(Modal::Wizard, window, cx);
+                }))
+                .into_any_element()
+        })
+        .collect();
+
         let new_card = div()
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
-            .gap_2()
+            .gap_1()
             .flex_none()
             .w(px(200.))
             .h_full()
-            .p(px(14.))
+            .p(px(12.))
             .rounded(px(4.))
             .border_1()
             .border_dashed()
@@ -721,23 +757,23 @@ impl CubeDeck {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(26.))
-                    .h(px(26.))
-                    .rounded(px(13.))
+                    .w(px(22.))
+                    .h(px(22.))
+                    .rounded(px(11.))
                     .border_1()
                     .border_color(navy())
                     .text_color(navy())
-                    .text_size(fs(13.))
+                    .text_size(fs(12.))
                     .child("+"),
             )
-            .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(fs(11.)).text_color(ink()).child("Añadir instancia"))
-            .child(div().text_size(fs(8.5)).text_color(mute()).child("dentro de esta carpeta"))
+            .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(fs(10.5)).text_color(ink()).child("Añadir instancia"))
+            .child(div().text_size(fs(8.)).text_color(mute()).child("dentro de esta carpeta"))
             .child(
                 div()
                     .id("proj-lower-new-instance")
-                    .mt(px(4.))
+                    .mt(px(3.))
                     .px(px(12.))
-                    .py(px(5.))
+                    .py(px(4.))
                     .rounded(px(4.))
                     .border_1()
                     .border_color(rule())
@@ -747,18 +783,33 @@ impl CubeDeck {
                     .cursor_pointer()
                     .hover(|s| s.border_color(navy()))
                     .child("Crear instancia")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.start_new_wizard();
+                        this.wizard.project_id = Some(pid);
                         this.open_modal(Modal::Wizard, window, cx);
                     })),
-            );
+            )
+            .child(
+                div()
+                    .w_full()
+                    .mt(px(4.))
+                    .pt(px(4.))
+                    .border_t_1()
+                    .border_color(rule_soft())
+                    .text_center()
+                    .font_family(MONO)
+                    .text_size(fs(7.))
+                    .text_color(mute())
+                    .child("PLANTILLAS"),
+            )
+            .children(template_rows);
 
         let lower = div()
             .flex()
             .items_stretch()
             .gap_3()
             .w_full()
-            .h(px(248.))
+            .h(px(270.))
             .child(plugins_card)
             .child(console_card)
             .child(new_card);
