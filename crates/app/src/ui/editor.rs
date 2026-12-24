@@ -1,0 +1,520 @@
+//! Editor de configuración con árbol de archivos, resaltado por formato y
+//! validación al guardar mediante `cfg`.
+
+use std::fs;
+use std::path::PathBuf;
+
+use gpui::prelude::*;
+use gpui::{div, px, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
+
+use super::home::provider_label;
+use super::widgets::*;
+use super::*;
+use crate::theme::*;
+use model::State;
+
+fn default_config_template(inst: &model::Instance) -> String {
+    format!(
+        "# config.yml de {name}\n# Se valida con cfg al guardar: YAML, JSON, TOML y .properties.\nsettings:\n  motd: \"{name}\"\n  port: {port}\n  max-players: 20\n",
+        name = inst.name,
+        port = inst.port
+    )
+}
+
+fn supported_file(path: &std::path::Path) -> bool {
+    !matches!(cfg::extension(path), cfg::Format::Unknown)
+}
+
+impl CubeDeck {
+    pub fn ensure_editor_loaded(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.state.root.clone() else {
+            return;
+        };
+        let inst = self
+            .active_instance
+            .and_then(|id| self.state.board.find_instance(id).cloned())
+            .or_else(|| self.state.board.instances.first().cloned());
+        let Some(inst) = inst else {
+            self.editor = EditorState::default();
+            self.set_text(Field::Editor, "");
+            return;
+        };
+        if self.editor.instance_id == Some(inst.id) && self.editor.path.is_some() {
+            let path = self.editor.path.clone().unwrap();
+            if path.is_file() {
+                return;
+            }
+        }
+        let dir = ops::resolve_dir(&root, &inst.dir);
+        let path = dir.join("config.yml");
+        if !path.is_file() {
+            let _ = fs::create_dir_all(&dir);
+            let _ = fs::write(&path, default_config_template(&inst));
+        }
+        self.load_editor_file(inst.id, path, cx);
+    }
+
+    pub fn load_editor_file(&mut self, instance_id: i64, path: PathBuf, cx: &mut Context<Self>) {
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        self.editor = EditorState {
+            instance_id: Some(instance_id),
+            path: Some(path),
+            saved: text.clone(),
+        };
+        self.inputs.insert(Field::Editor, InputBuf::new(text));
+        self.focus_field = Some(Field::Editor);
+        cx.notify();
+    }
+
+    pub fn editor_dirty(&self) -> bool {
+        self.inputs
+            .get(&Field::Editor)
+            .map(|b| b.text != self.editor.saved)
+            .unwrap_or(false)
+    }
+
+    pub fn save_editor(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(path) = self.editor.path.clone() else {
+            self.state.toast_err("No hay archivo abierto en el editor.");
+            cx.notify();
+            return false;
+        };
+        let text = self.text(&Field::Editor);
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "archivo".into());
+        match cfg::check_path(&path, &text) {
+            Err(e) => {
+                let message = format!("No se guardó {file_name}: {e}");
+                self.state.toast_err(message);
+                cx.notify();
+                false
+            }
+            Ok(keys) => {
+                if let Some(parent) = path.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                match fs::write(&path, text.as_bytes()) {
+                    Ok(()) => {
+                        self.editor.saved = text;
+                        self.state.log_event(
+                            self.editor.instance_id,
+                            "info",
+                            &format!("{file_name} guardado · {keys} claves"),
+                        );
+                        self.state.toast_ok(format!("{file_name} guardado · {keys} claves"));
+                        cx.notify();
+                        true
+                    }
+                    Err(e) => {
+                        self.state.toast_err(format!("No se pudo escribir {file_name}: {e}"));
+                        cx.notify();
+                        false
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_and_reload(&mut self, cx: &mut Context<Self>) {
+        if self.save_editor(cx) {
+            if let Some(id) = self.editor.instance_id {
+                if self.state.running.contains_key(&id) {
+                    match self.state.send_command(id, "reload confirm") {
+                        Ok(()) => self.state.toast_ok("Guardado y recarga en caliente enviada (reload confirm)."),
+                        Err(e) => self.state.toast_err(e),
+                    }
+                } else {
+                    self.state.toast_ok("Guardado. La instancia no está en marcha: se aplicará al arrancar.");
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    fn editor_tree_entries(&self, inst: &model::Instance) -> Vec<(String, PathBuf, bool)> {
+        let Some(root) = self.state.root.clone() else {
+            return Vec::new();
+        };
+        let dir = ops::resolve_dir(&root, &inst.dir);
+        let mut out: Vec<(String, PathBuf, bool)> = Vec::new();
+        let mut top: Vec<String> = Vec::new();
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let path = e.path();
+                if path.is_file() && supported_file(&path) {
+                    top.push(e.file_name().to_string_lossy().to_string());
+                }
+            }
+        }
+        top.sort();
+        // config.yml primero, luego el resto.
+        top.sort_by_key(|n| if n == "config.yml" { 0 } else if n == "server.properties" { 1 } else { 2 });
+        for name in top {
+            let path = dir.join(&name);
+            let active = self.editor.path.as_ref() == Some(&path);
+            out.push((name, path, active));
+        }
+        // config.yml de plugins: plugins/<Plugin>/config.yml
+        let plugins = dir.join("plugins");
+        if let Ok(rd) = fs::read_dir(&plugins) {
+            let mut dirs: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect();
+            dirs.sort();
+            for pdir in dirs {
+                let cfg_path = pdir.join("config.yml");
+                if cfg_path.is_file() {
+                    let plugin_name = pdir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    let active = self.editor.path.as_ref() == Some(&cfg_path);
+                    out.push((format!("plugins/{plugin_name}/config.yml"), cfg_path, active));
+                }
+            }
+        }
+        out
+    }
+
+    fn editor_line(text: &str, error_line: Option<usize>, line_no: usize) -> Div {
+        let row = div()
+            .flex()
+            .items_start()
+            .w_full()
+            .font_family(MONO)
+            .text_size(px(10.))
+            .when(error_line == Some(line_no), |d| d.bg(err_bg()));
+        let trimmed = text.trim_start();
+        let is_comment = trimmed.starts_with('#') || trimmed.starts_with('!');
+        let lead_spaces = text.len() - trimmed.len();
+        if is_comment {
+            return row
+                .child(div().flex_none().w(px(30.)).pr(px(8.)).text_color(mute()).child(format!("{line_no:02}")))
+                .child(div().flex_none().text_color(mute()).child(format!("{}{}", " ".repeat(lead_spaces), trimmed)));
+        }
+        // Separa clave y valor en YAML/TOML/properties.
+        let mut sep_at: Option<(usize, char)> = None;
+        for (i, ch) in text.char_indices() {
+            if ch == ':' || ch == '=' {
+                sep_at = Some((i, ch));
+                break;
+            }
+        }
+        if let Some((idx, _)) = sep_at {
+            let key = text[..idx].to_string();
+            let rest = text[idx..].to_string();
+            row.child(div().flex_none().w(px(30.)).pr(px(8.)).text_color(mute()).child(format!("{line_no:02}")))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(if error_line == Some(line_no) { red() } else { navy() })
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(key),
+                )
+                .child(div().text_color(ink_soft()).child(rest))
+        } else {
+            row.child(div().flex_none().w(px(30.)).pr(px(8.)).text_color(mute()).child(format!("{line_no:02}")))
+                .child(div().text_color(ink_soft()).child(if text.is_empty() { " ".to_string() } else { text.to_string() }))
+        }
+    }
+
+    pub fn view_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let _ = window;
+        if self.editor.path.is_none() && self.active_instance.is_some() {
+            self.ensure_editor_loaded(cx);
+        }
+        let Some(inst_id) = self.editor.instance_id else {
+            return div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .child(empty_state(
+                    "Sin archivo que editar",
+                    "Crea una instancia y abre su pestaña «config.yml» para editar y validar su configuración.",
+                ));
+        };
+        let Some(inst) = self.state.board.find_instance(inst_id).cloned() else {
+            return div().flex().flex_col().flex_1().items_center().justify_center().child(empty_state(
+                "Instancia no encontrada",
+                "El archivo abierto pertenece a una instancia que ya no existe.",
+            ));
+        };
+        let Some(path) = self.editor.path.clone() else {
+            return div().flex().flex_col().flex_1().items_center().justify_center().child(empty_state(
+                "Sin archivo que editar",
+                "Elige un archivo del árbol de la izquierda.",
+            ));
+        };
+        let text = self.text(&Field::Editor);
+        let validation = cfg::check_path(&path, &text);
+        let error_line = validation.as_ref().err().and_then(|e| e.line);
+        let dirty = self.editor_dirty();
+        let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let format = cfg::extension(&path);
+        let lines: Vec<&str> = text.split('\n').collect();
+        let line_count = lines.len();
+        let font_size = self.state.prefs.editor_font_size.clamp(9, 24) as f32;
+
+        // Árbol de archivos
+        let tree = self.editor_tree_entries(&inst);
+        let tree_rows: Vec<AnyElement> = tree
+            .iter()
+            .map(|(label, path, active)| {
+                let p = path.clone();
+                let name = label.clone();
+                let is_plugin = label.starts_with("plugins/");
+                div()
+                    .id(SharedString::from(format!("tree-{label}")))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(5.))
+                    .rounded(px(3.))
+                    .when(*active, |d| d.bg(paper3()).border_1().border_color(navy()))
+                    .when(!*active, |d| d.cursor_pointer().hover(|s| s.bg(rgb(0xE4EAF0))))
+                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(if *active { navy() } else { mute() }).child(if is_plugin { "◈" } else { "≡" }))
+                    .child(div().font_family(MONO).text_size(px(9.)).text_color(if *active { ink() } else { ink_soft() }).when(is_plugin, |d| d.truncate()).child(name))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        if this.editor_dirty() {
+                            this.state.toast_err("Hay cambios sin guardar: guarda o recarga antes de cambiar de archivo.");
+                            cx.notify();
+                            return;
+                        }
+                        this.load_editor_file(inst_id, p.clone(), cx);
+                        window.focus(&this.focus, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let left = div()
+            .flex()
+            .flex_col()
+            .w(px(206.))
+            .flex_none()
+            .h_full()
+            .bg(paper2())
+            .border_r_1()
+            .border_color(rule_soft())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .child(label_section(format!("ARCHIVOS · {}", provider_label(&inst).to_uppercase())))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(inst.name.clone())),
+            )
+            .child(div().px(px(6.)).py(px(4.)).child(label_section("CONFIGURABLES")))
+            .child(div().flex().flex_col().gap(px(2.)).px(px(6.)).children(tree_rows))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .m(px(10.))
+                    .p(px(9.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(rule())
+                    .text_size(px(8.5))
+                    .text_color(mute())
+                    .child("Formatos admitidos: .yml .yaml .json .toml .properties. El editor valida con cfg antes de escribir."),
+            );
+
+        // Cabecera del editor
+        let editor_head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .flex_none()
+            .h(px(38.))
+            .px(px(14.))
+            .bg(paper3())
+            .border_b_1()
+            .border_color(rule_soft())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().font_family(MONO).text_size(px(9.)).text_color(mute()).child(inst.name.clone()))
+                    .child(div().font_family(MONO).text_size(px(9.)).text_color(rule()).child("/"))
+                    .child(div().font_family(MONO).text_size(px(9.5)).text_color(ink()).child(file_name.clone()))
+                    .when(dirty, |d| {
+                        d.child(dot(red())).child(div().font_family(MONO).text_size(px(8.)).text_color(red()).child("sin guardar"))
+                    })
+                    .when(!dirty, |d| {
+                        d.child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("guardado"))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("ESQUEMA cfg · {}", format.as_str().to_uppercase())))
+                    .child(btn_secondary(
+                        "editor-save",
+                        "Guardar",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.save_editor(cx);
+                        }),
+                    ))
+                    .child(btn_primary(
+                        "editor-apply",
+                        "⇅ Aplicar y recargar",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.apply_and_reload(cx)),
+                    )),
+            );
+
+        // Cuerpo del editor
+        let line_els: Vec<Div> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, line)| {
+                let mut el = Self::editor_line(line, error_line, i + 1);
+                el = el.text_size(px(font_size));
+                el
+            })
+            .collect();
+        let editor_scroll = div()
+            .id("editor-scroll")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .bg(paper3())
+            .overflow_y_scroll()
+            .cursor_text()
+            .py(px(10.))
+            .children(line_els)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.focus_input(Field::Editor, window, cx);
+                    }));
+
+        let center = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .child(editor_head)
+            .child(editor_scroll)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_none()
+                    .h(px(26.))
+                    .px(px(14.))
+                    .bg(paper3())
+                    .border_t_1()
+                    .border_color(rule_soft())
+                    .font_family(MONO)
+                    .text_size(px(8.))
+                    .text_color(mute())
+                    .child(format!(
+                        "{line_count} líneas · {} claves · Ctrl+S guarda · Ctrl+V pega",
+                        validation.as_ref().map(|k| k.to_string()).unwrap_or_else(|_| "?".into())
+                    ))
+                    .child(format!("cursor: byte {}", self.inputs.get(&Field::Editor).map(|b| b.cursor).unwrap_or(0))),
+            );
+
+        // Panel de validación
+        let (badge, box_el): (Div, Div) = match &validation {
+            Ok(keys) => (
+                pill("VÁLIDO", ok_bg(), navy()),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .w_full()
+                    .p(px(10.))
+                    .rounded(px(4.))
+                    .bg(ok_bg())
+                    .border_1()
+                    .border_color(navy())
+                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(navy()).child(format!("✓ {keys} claves · sin errores de sintaxis")))
+                    .child(div().text_size(px(9.)).text_color(ink_soft()).child("El archivo se puede guardar. Al guardar se escribe en disco y se registra el evento.")),
+            ),
+            Err(e) => (
+                pill("1 ERROR", err_bg(), red()),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .w_full()
+                    .p(px(10.))
+                    .rounded(px(4.))
+                    .bg(err_bg())
+                    .border_1()
+                    .border_color(red())
+                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(red()).child(match e.line {
+                        Some(l) => format!("línea {l}: {}", e.message),
+                        None => e.message.clone(),
+                    }))
+                    .child(div().text_size(px(9.)).text_color(ink_soft()).child("Guardar está bloqueado hasta corregir el error: no se escribe nada en disco.")),
+            ),
+        };
+        let reload_path = path.clone();
+        let right = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w(px(268.))
+            .flex_none()
+            .h_full()
+            .px(px(14.))
+            .py(px(12.))
+            .bg(paper())
+            .border_l_1()
+            .border_color(rule_soft())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(label_section("VALIDACIÓN"))
+                    .child(badge),
+            )
+            .child(box_el)
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("ARCHIVO"))
+                    .child(kv_row("Ruta", file_name.clone()))
+                    .child(kv_row("Formato", format.as_str()))
+                    .child(kv_row("Líneas", line_count.to_string()))
+                    .child(kv_row("Guardado", if dirty { "cambios pendientes" } else { "al día" })),
+            )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("ATAJOS"))
+                    .child(div().text_size(px(9.5)).text_color(ink_soft()).child("Ctrl+S guarda y valida. Ctrl+V pega desde el portapapeles. Enter añade una línea; Tab inserta dos espacios.")),
+            )
+            .child(div().flex_1())
+            .child(btn_secondary(
+                "editor-reload",
+                "↻ Recargar del disco",
+                cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.load_editor_file(inst_id, reload_path.clone(), cx);
+                    this.state.toast_ok("Archivo recargado desde el disco");
+                    cx.notify();
+                }),
+            ));
+
+        div().flex().flex_row().flex_1().min_h(px(0.)).w_full().child(left).child(center).child(right)
+    }
+}

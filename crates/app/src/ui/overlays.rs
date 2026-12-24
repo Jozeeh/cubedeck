@@ -1,0 +1,1681 @@
+//! Modales: nuevo proyecto, asistente de instancia, confirmaciones, búsqueda
+//! y avisos. También el widget de entrada de texto.
+
+use std::fs;
+use std::path::PathBuf;
+
+use gpui::prelude::*;
+use gpui::{div, px, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, SharedString, Window};
+
+use super::*;
+use crate::theme::*;
+use widgets::*;
+
+impl CubeDeck {
+    /// Campo de texto de una línea controlado por `Field`.
+    pub fn render_input(
+        &self,
+        field: Field,
+        placeholder: &str,
+        width: f32,
+        mono: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let focused = self.focus_field(&field);
+        let value = self.text(&field);
+        let empty = value.is_empty();
+        let shown: String = if empty {
+            placeholder.to_string()
+        } else if mono {
+            value.replace('\n', " ↵ ")
+        } else {
+            value.replace('\n', " ")
+        };
+        let click_field = field.clone();
+        let el = div()
+            .id(SharedString::from(format!("input-{field:?}")))
+            .flex()
+            .items_center()
+            .h(px(30.))
+            .px(px(9.))
+            .rounded(px(4.))
+            .bg(paper3())
+            .border_1()
+            .border_color(if focused { navy() } else { rule() })
+            .text_color(if empty { mute() } else { ink() })
+            .text_size(px(if mono { 10. } else { 10.5 }))
+            .whitespace_nowrap()
+            .overflow_hidden()
+            .cursor_text()
+            .when(focused, |d| d.bg(rgb(0xFFFFFF)))
+            .child(shown)
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.focus_input(click_field.clone(), window, cx);
+            }));
+        if width <= 0.0 {
+            el.w_full().into_any_element()
+        } else {
+            el.w(px(width)).into_any_element()
+        }
+    }
+
+    pub fn checkbox(&self, checked: bool, label: &str, id: &'static str, cx: &mut Context<Self>, on_toggle: impl Fn(&mut CubeDeck) + 'static) -> AnyElement {
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap_2()
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(15.))
+                    .h(px(15.))
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(if checked { navy() } else { rule() })
+                    .bg(if checked { navy() } else { paper3() })
+                    .text_color(paper3())
+                    .text_size(px(9.))
+                    .child(if checked { "✓" } else { "" }),
+            )
+            .child(div().text_size(px(10.)).text_color(ink_soft()).child(label.to_string()))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                on_toggle(this);
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn modal_title_bar(&self, title_text: &str, subtitle: &str, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .items_start()
+            .justify_between()
+            .w_full()
+            .px(px(22.))
+            .pt(px(18.))
+            .pb(px(14.))
+            .border_b_1()
+            .border_color(rule_soft())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(eyebrow(subtitle.to_string(), navy()))
+                    .child(title(title_text, 20.)),
+            )
+            .child(
+                div()
+                    .id("modal-close-x")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(24.))
+                    .h(px(24.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(paper2()))
+                    .child(glyph("✕", mute(), 12.))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| this.close_modal(cx))),
+            )
+    }
+
+    fn modal_footer(&self, left: AnyElement, right: Vec<AnyElement>) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .w_full()
+            .px(px(22.))
+            .py(px(12.))
+            .border_t_1()
+            .border_color(rule_soft())
+            .bg(paper2())
+            .rounded_b(px(8.))
+            .child(left)
+            .child(div().flex().items_center().gap_2().children(right))
+    }
+
+    pub fn view_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let modal = self.modal.clone()?;
+        let card = match modal {
+            Modal::NewProject => self.modal_new_project(window, cx),
+            Modal::Wizard => self.modal_wizard(window, cx),
+            Modal::ConfirmExit { live } => self.modal_confirm_exit(live, window, cx),
+            Modal::ConfirmStart { instance_id, warnings } => {
+                self.modal_confirm_start(instance_id, warnings, window, cx)
+            }
+            Modal::ConfirmRestore { instance_id, zip, name } => {
+                self.modal_confirm_restore(instance_id, zip, name, window, cx)
+            }
+            Modal::ConfirmDeleteFile { instance_id, path, is_dir } => {
+                self.modal_confirm_delete(instance_id, path, is_dir, cx)
+            }
+            Modal::Prompt { title: title_text, hint, action } => {
+                self.modal_prompt(title_text, hint, action, window, cx)
+            }
+            Modal::Search => self.modal_search(window, cx),
+            Modal::PickInstanceToDuplicate => self.modal_pick_instance(false, window, cx),
+            Modal::PickInstanceToDeploy => self.modal_pick_instance(true, window, cx),
+            Modal::Info { title: title_text, message } => self.modal_info(title_text, message, cx),
+        };
+        Some(card)
+    }
+
+    fn modal_shell(&self, width: f32) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .w(px(width))
+            .max_h(px(780.))
+            .bg(paper())
+            .border_1()
+            .border_color(rule())
+            .rounded(px(8.))
+            .overflow_hidden()
+    }
+
+    fn modal_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let name_input = self.render_input(Field::NewProjectName, "aurora-network", 0., false, cx);
+        let desc_input = self.render_input(Field::NewProjectDesc, "Descripción corta del proyecto", 0., false, cx);
+        div()
+            .flex()
+            .flex_col()
+            .w(px(480.))
+            .bg(paper())
+            .border_1()
+            .border_color(rule())
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(self.modal_title_bar("Nuevo proyecto", "PROYECTO · CARPETA COMPARTIDA", cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p(px(22.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(label_section("NOMBRE"))
+                            .child(name_input),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(label_section("DESCRIPCIÓN"))
+                            .child(desc_input),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(9.5))
+                            .text_color(mute())
+                            .child("El proyecto crea una carpeta con sus instancias, una biblioteca de plugins compartida, consolas unificadas y backups."),
+                    ),
+            )
+            .child(self.modal_footer(
+                div().child(eyebrow("ENTER PARA CREAR", rule())).into_any_element(),
+                vec![
+                    btn_secondary(
+                        "np-cancel",
+                        "Cancelar",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.close_modal(cx)),
+                    )
+                    .into_any_element(),
+                    btn_primary(
+                        "np-create",
+                        "Crear proyecto",
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.create_project_from_modal(Some(window), cx)
+                        }),
+                    )
+                    .into_any_element(),
+                ],
+            ))
+    }
+
+    pub fn create_project_from_modal(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let name = self.text(&Field::NewProjectName);
+        let desc = self.text(&Field::NewProjectDesc);
+        match self.state.create_project(&name, &desc) {
+            Ok(id) => {
+                self.modal = None;
+                self.focus_field = None;
+                self.open_project(id, ProjectSub::Instancias, cx);
+                self.state.toast_ok(format!("Proyecto {} creado", name.trim()));
+            }
+            Err(e) => {
+                self.state.toast_err(e);
+            }
+        }
+        let _ = window;
+        cx.notify();
+    }
+
+    fn modal_confirm_exit(&mut self, live: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let stop_all = self.state.board.settings.stop_all_on_close;
+        div()
+            .flex()
+            .flex_col()
+            .w(px(460.))
+            .bg(paper())
+            .border_1()
+            .border_color(rule())
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(self.modal_title_bar("Cerrar CubeDeck", "INSTANCIAS EN MARCHA", cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p(px(22.))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(ink_soft())
+                            .child(format!(
+                                "Hay {live} {} en marcha. Si cierras ahora se detendrán antes de salir.",
+                                if live == 1 { "instancia" } else { "instancias" }
+                            )),
+                    )
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(px(8.5))
+                            .text_color(mute())
+                            .child(if stop_all {
+                                "stop_all_on_close = true · se enviará «stop» a cada proceso"
+                            } else {
+                                "stop_all_on_close = false · se forzará la detención"
+                            }),
+                    ),
+            )
+            .child(self.modal_footer(
+                div().into_any_element(),
+                vec![
+                    btn_secondary(
+                        "exit-cancel",
+                        "Seguir aquí",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.close_modal(cx)),
+                    )
+                    .into_any_element(),
+                    btn_danger(
+                        "exit-confirm",
+                        "Detener y salir",
+                        cx.listener(|this, _: &ClickEvent, window, cx| this.confirm_exit(window, cx)),
+                    )
+                    .into_any_element(),
+                ],
+            ))
+    }
+
+    fn modal_confirm_start(&mut self, instance_id: i64, warnings: Vec<Warning>, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let name = self.instance_name(instance_id);
+        let rows = warnings.iter().map(|w| {
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .py(px(5.))
+                .child(glyph("!", red(), 15.))
+                .child(div().text_size(px(10.5)).text_color(ink_soft()).child(w.message.clone()))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .w(px(560.))
+            .bg(paper())
+            .border_1()
+            .border_color(rule())
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(self.modal_title_bar(&format!("Antes de arrancar {name}"), "AVISOS DE PREFLIGHT", cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p(px(22.))
+                    .children(rows)
+                    .child(
+                        div()
+                            .mt_2()
+                            .px(px(10.))
+                            .py(px(7.))
+                            .rounded(px(4.))
+                            .bg(warn_bg())
+                            .text_size(px(9.5))
+                            .text_color(mute())
+                            .child("Puedes arrancar de todos modos, pero algunos avisos harán que el servidor falle o se caiga."),
+                    ),
+            )
+            .child(self.modal_footer(
+                div().into_any_element(),
+                vec![
+                    btn_secondary(
+                        "start-cancel",
+                        "Cancelar",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.close_modal(cx)),
+                    )
+                    .into_any_element(),
+                    btn_primary(
+                        "start-force",
+                        "Arrancar de todos modos",
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.modal = None;
+                            this.focus_field = None;
+                            let outcome = this.state.start_confirm(instance_id);
+                            this.apply_start_outcome(outcome, window, cx);
+                        }),
+                    )
+                    .into_any_element(),
+                ],
+            ))
+    }
+
+    fn modal_confirm_restore(&mut self, instance_id: i64, zip: PathBuf, name: String, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let inst_name = self.instance_name(instance_id);
+        let _ = window;
+        div()
+            .flex()
+            .flex_col()
+            .w(px(520.))
+            .bg(paper())
+            .border_1()
+            .border_color(rule())
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(self.modal_title_bar("Restaurar backup", "SE SUSTITUYE EL CONTENIDO ACTUAL", cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p(px(22.))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(ink_soft())
+                            .child(format!(
+                                "Se borrará el contenido actual de {inst_name} y se extraerá {name} en su lugar. Esta acción no se puede deshacer."
+                            )),
+                    )
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(px(8.5))
+                            .text_color(mute())
+                            .child("Se recomienda detener la instancia antes de restaurar."),
+                    ),
+            )
+            .child(self.modal_footer(
+                div().into_any_element(),
+                vec![
+                    btn_secondary(
+                        "restore-cancel",
+                        "Cancelar",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.close_modal(cx)),
+                    )
+                    .into_any_element(),
+                    btn_danger(
+                        "restore-confirm",
+                        "Restaurar",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.restore_backup_now(instance_id, zip.clone(), cx);
+                        }),
+                    )
+                    .into_any_element(),
+                ],
+            ))
+    }
+
+    pub fn restore_backup_now(&mut self, instance_id: i64, zip: PathBuf, cx: &mut Context<Self>) {
+        if self.state.running.contains_key(&instance_id) {
+            self.state.toast_err("Detén la instancia antes de restaurar un backup.");
+            return;
+        }
+        let Some(root) = self.state.root.clone() else {
+            return;
+        };
+        let Some(inst) = self.state.board.find_instance(instance_id).cloned() else {
+            return;
+        };
+        let dir = ops::resolve_dir(&root, &inst.dir);
+        match ops::restore_backup(&zip, &dir) {
+            Ok(()) => {
+                self.modal = None;
+                let file = zip.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                self.state.log_event(Some(instance_id), "backup", &format!("Backup restaurado en {}: {file}", inst.name));
+                self.state.toast_ok(format!("Backup restaurado en {}", inst.name));
+            }
+            Err(e) => self.state.toast_err(format!("No se pudo restaurar: {e}")),
+        }
+        cx.notify();
+    }
+
+    fn modal_confirm_delete(&mut self, instance_id: i64, path: PathBuf, is_dir: bool, cx: &mut Context<Self>) -> Div {
+        let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .w(px(460.))
+            .bg(paper())
+            .border_1()
+            .border_color(rule())
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(self.modal_title_bar("Borrar archivo", "ESTA ACCIÓN NO SE PUEDE DESHACER", cx))
+            .child(
+                div()
+                    .p(px(22.))
+                    .text_size(px(11.))
+                    .text_color(ink_soft())
+                    .child(format!(
+                        "¿Borrar {} {file_name}?",
+                        if is_dir { "la carpeta" } else { "el archivo" }
+                    )),
+            )
+            .child(self.modal_footer(
+                div().into_any_element(),
+                vec![
+                    btn_secondary(
+                        "del-cancel",
+                        "Cancelar",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.close_modal(cx)),
+                    )
+                    .into_any_element(),
+                    btn_danger(
+                        "del-confirm",
+                        "Borrar",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            let result = if is_dir {
+                                fs::remove_dir_all(&path)
+                            } else {
+                                fs::remove_file(&path)
+                            };
+                            match result {
+                                Ok(()) => {
+                                    this.modal = None;
+                                    this.state.log_event(Some(instance_id), "info", &format!("Borrado: {file_name}"));
+                                    this.state.toast_ok(format!("Borrado: {file_name}"));
+                                }
+                                Err(e) => this.state.toast_err(format!("No se pudo borrar: {e}")),
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+                ],
+            ))
+    }
+
+    fn modal_prompt(&mut self, title_text: String, hint: String, action: PromptAction, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let input = self.render_input(Field::ModalInput, "Escribe aquí…", 0., false, cx);
+        let _ = window;
+        div()
+            .flex()
+            .flex_col()
+            .w(px(480.))
+            .bg(paper())
+            .border_1()
+            .border_color(rule())
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(self.modal_title_bar(&title_text, "CUBEDECK", cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p(px(22.))
+                    .child(div().text_size(px(10.)).text_color(mute()).child(hint))
+                    .child(input),
+            )
+            .child(self.modal_footer(
+                div().child(eyebrow("ENTER PARA CONFIRMAR", rule())).into_any_element(),
+                vec![
+                    btn_secondary(
+                        "prompt-cancel",
+                        "Cancelar",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| this.close_modal(cx)),
+                    )
+                    .into_any_element(),
+                    btn_primary(
+                        "prompt-ok",
+                        "Confirmar",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.confirm_prompt_with(action.clone(), cx)
+                        }),
+                    )
+                    .into_any_element(),
+                ],
+            ))
+    }
+
+    pub fn confirm_prompt(&mut self, cx: &mut Context<Self>) {
+        let Some(Modal::Prompt { action, .. }) = self.modal.clone() else {
+            return;
+        };
+        self.confirm_prompt_with(action, cx);
+    }
+
+    fn confirm_prompt_with(&mut self, action: PromptAction, cx: &mut Context<Self>) {
+        let value = self.text(&Field::ModalInput).trim().to_string();
+        if value.is_empty() {
+            self.state.toast_err("Escribe un nombre.");
+            cx.notify();
+            return;
+        }
+        if value.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']) {
+            self.state.toast_err("El nombre contiene caracteres no permitidos.");
+            cx.notify();
+            return;
+        }
+        match action {
+            PromptAction::RenameFile { instance_id, path } => {
+                let parent = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                let target = parent.join(&value);
+                if target.exists() {
+                    self.state.toast_err(format!("Ya existe {value}."));
+                } else {
+                    match fs::rename(&path, &target) {
+                        Ok(()) => {
+                            self.modal = None;
+                            self.state.log_event(Some(instance_id), "info", &format!("Renombrado a {value}"));
+                            self.state.toast_ok(format!("Renombrado a {value}"));
+                        }
+                        Err(e) => self.state.toast_err(format!("No se pudo renombrar: {e}")),
+                    }
+                }
+            }
+            PromptAction::NewFile { instance_id, dir } => {
+                let target = dir.join(&value);
+                if target.exists() {
+                    self.state.toast_err(format!("Ya existe {value}."));
+                } else {
+                    match fs::write(&target, b"") {
+                        Ok(()) => {
+                            self.modal = None;
+                            self.state.log_event(Some(instance_id), "info", &format!("Archivo creado: {value}"));
+                            self.state.toast_ok(format!("Archivo creado: {value}"));
+                        }
+                        Err(e) => self.state.toast_err(format!("No se pudo crear: {e}")),
+                    }
+                }
+            }
+            PromptAction::NewFolder { instance_id, dir } => {
+                let target = dir.join(&value);
+                match fs::create_dir_all(&target) {
+                    Ok(()) => {
+                        self.modal = None;
+                        self.state.log_event(Some(instance_id), "info", &format!("Carpeta creada: {value}"));
+                        self.state.toast_ok(format!("Carpeta creada: {value}"));
+                    }
+                    Err(e) => self.state.toast_err(format!("No se pudo crear: {e}")),
+                }
+            }
+            PromptAction::DeployTarget => {
+                let path = PathBuf::from(&value);
+                if !self.state.prefs.deploy_targets.iter().any(|t| t == &value) {
+                    self.state.prefs.deploy_targets.push(value.clone());
+                    self.state.persist_prefs();
+                }
+                self.modal = None;
+                self.state.toast_ok(format!("Destino de despliegue añadido: {value}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn search_results(&self) -> Vec<(Tab, String, String)> {
+        let q = self.text(&Field::Search).to_lowercase();
+        let mut out: Vec<(Tab, String, String)> = Vec::new();
+        for p in &self.state.board.projects {
+            if q.is_empty() || p.name.to_lowercase().contains(&q) {
+                out.push((Tab::Project(p.id), p.name.clone(), "proyecto".to_string()));
+            }
+        }
+        for i in &self.state.board.instances {
+            if q.is_empty() || i.name.to_lowercase().contains(&q) {
+                out.push((
+                    Tab::Instance(i.id),
+                    i.name.clone(),
+                    format!("instancia · {} · :{}", i.state.label(), i.port),
+                ));
+            }
+        }
+        out
+    }
+
+    fn modal_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let results = self.search_results();
+        let rows: Vec<AnyElement> = results
+            .iter()
+            .take(8)
+            .enumerate()
+            .map(|(idx, (tab, label, sub))| {
+                let tab = *tab;
+                let label = label.clone();
+                let sub = sub.clone();
+                div()
+                    .id(SharedString::from(format!("search-row-{idx}")))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(paper2()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(glyph(Self::tab_icon(&tab), navy(), 13.))
+                            .child(div().text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(ink()).child(label)),
+                    )
+                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child(sub))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.modal = None;
+                        this.focus_field = None;
+                        match tab {
+                            Tab::Project(id) => this.open_project(id, ProjectSub::Instancias, cx),
+                            Tab::Instance(id) => this.open_instance(id, InstSub::Resumen, window, cx),
+                            other => this.open_tab(other, window, cx),
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let input = self.render_input(Field::Search, "Buscar proyecto o instancia…", 0., false, cx);
+        div()
+            .flex()
+            .flex_col()
+            .w(px(560.))
+            .bg(paper())
+            .border_1()
+            .border_color(rule())
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .p(px(14.))
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .child(glyph("⌕", mute(), 14.))
+                    .child(div().flex_1().child(input)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p(px(10.))
+                    .min_h(px(90.))
+                    .when(rows.is_empty(), |d| {
+                        d.child(div().p(px(12.)).text_size(px(10.)).text_color(mute()).child("Sin resultados para esa búsqueda."))
+                    })
+                    .children(rows),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(16.))
+                    .py(px(8.))
+                    .border_t_1()
+                    .border_color(rule_soft())
+                    .bg(paper2())
+                    .child(eyebrow("ENTER ABRE EL PRIMER RESULTADO", mute()))
+                    .child(eyebrow("ESC CIERRA", mute())),
+            )
+    }
+
+    pub fn open_first_search_result(&mut self, cx: &mut Context<Self>) {
+        if let Some((tab, _, _)) = self.search_results().into_iter().next() {
+            self.modal = None;
+            self.focus_field = None;
+            match tab {
+                Tab::Project(id) => self.open_project(id, ProjectSub::Instancias, cx),
+                Tab::Instance(id) => self.activate_instance(id, InstSub::Resumen, cx),
+                other => self.activate_tab(other, cx),
+            }
+            cx.notify();
+        }
+    }
+
+    fn modal_info(&mut self, title_text: String, message: String, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .w(px(460.))
+            .bg(paper())
+            .border_1()
+            .border_color(rule())
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(self.modal_title_bar(&title_text, "CUBEDECK", cx))
+            .child(div().p(px(22.)).text_size(px(11.)).text_color(ink_soft()).child(message))
+            .child(self.modal_footer(
+                div().into_any_element(),
+                vec![btn_primary(
+                    "info-ok",
+                    "Entendido",
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.close_modal(cx)),
+                )
+                .into_any_element()],
+            ))
+    }
+
+    fn modal_pick_instance(&mut self, deploy: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let instances = self.state.board.instances.clone();
+        let rows: Vec<AnyElement> = instances
+            .iter()
+            .map(|inst| {
+                let id = inst.id;
+                let name = inst.name.clone();
+                let state_label = inst.state.label().to_string();
+                let sub = format!(":{} · {state_label}", inst.port);
+                div()
+                    .id(SharedString::from(format!("pick-inst-{id}")))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(paper2()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(glyph("▤", navy(), 13.))
+                            .child(div().text_size(px(11.)).text_color(ink()).child(name)),
+                    )
+                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child(sub))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        if deploy {
+                            this.modal = None;
+                            this.deploy_instance_to_targets(id, cx);
+                        } else {
+                            match this.state.duplicate_instance(id) {
+                                Ok(new_id) => {
+                                    this.modal = None;
+                                    this.state.toast_ok(format!("Instancia duplicada: {}", this.instance_name(new_id)));
+                                    this.activate_instance(new_id, InstSub::Resumen, cx);
+                                }
+                                Err(e) => this.state.toast_err(e),
+                            }
+                        }
+                        let _ = window;
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .w(px(520.))
+            .bg(paper())
+            .border_1()
+            .border_color(rule())
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(self.modal_title_bar(
+                if deploy { "Desplegar instancia" } else { "Duplicar instancia" },
+                if deploy { "Elige la instancia a copiar a los destinos configurados" } else { "ELIGE LA INSTANCIA ORIGINAL" },
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p(px(12.))
+                    .min_h(px(90.))
+                    .when(rows.is_empty(), |d| {
+                        d.child(div().p(px(12.)).text_size(px(10.)).text_color(mute()).child("Todavía no hay instancias."))
+                    })
+                    .children(rows),
+            )
+            .child(self.modal_footer(
+                div().into_any_element(),
+                vec![btn_secondary(
+                    "pick-cancel",
+                    "Cancelar",
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.close_modal(cx)),
+                )
+                .into_any_element()],
+            ))
+    }
+
+    // -----------------------------------------------------------------
+    // Asistente «Nueva instancia»
+    // -----------------------------------------------------------------
+
+    pub fn start_new_wizard(&mut self) {
+        let settings = self.state.board.settings.clone();
+        let kind = if settings.default_kind.trim().is_empty() {
+            "paper".to_string()
+        } else {
+            settings.default_kind.trim().to_lowercase()
+        };
+        self.wizard = WizardState {
+            step: 1,
+            kind: kind.clone(),
+            jar_tab: 0,
+            own_jar: None,
+            accepts_eula: settings.accept_eula,
+            project_id: self.active_project,
+            error: None,
+        };
+        self.set_text(Field::WizardVersion, settings.default_version.clone());
+        self.set_text(Field::WizardBuild, "");
+        self.set_text(Field::WizardMemory, settings.default_memory_mb.to_string());
+        self.set_text(Field::WizardFlags, settings.default_flags.clone());
+        self.set_text(Field::WizardJava, settings.default_java.clone());
+        let port = self.state.board.next_free_port();
+        self.set_text(Field::WizardPort, port.to_string());
+        let suggested = match kind.as_str() {
+            "velocity" => "velocity-proxy",
+            "fabric" => "fabric-1",
+            "purpur" => "purpur-1",
+            "vanilla" => "vanilla-1",
+            _ => "paper-1",
+        };
+        let existing: Vec<String> = self.state.board.instances.iter().map(|i| i.name.clone()).collect();
+        let unique = ops::unique_name(&existing, suggested);
+        self.set_text(Field::WizardName, unique);
+    }
+
+    fn wizard_destination(&self) -> String {
+        let root = self.state.root.clone().unwrap_or_default();
+        let slug = ops::slugify(&self.text(&Field::WizardName));
+        match self.wizard.project_id.and_then(|pid| self.state.board.find_project(pid)) {
+            Some(p) => root.join(&p.dir).join(slug).to_string_lossy().to_string(),
+            None => root.join("instances").join(slug).to_string_lossy().to_string(),
+        }
+    }
+
+    pub fn wizard_next(&mut self, cx: &mut Context<Self>) {
+        self.wizard.error = None;
+        match self.wizard.step {
+            1 => {
+                if self.text(&Field::WizardName).trim().is_empty() {
+                    self.wizard.error = Some("Ponle un nombre a la instancia.".into());
+                } else if self.wizard.jar_tab == 0 && self.text(&Field::WizardVersion).trim().is_empty() {
+                    self.wizard.error = Some("Indica la versión de Minecraft a descargar.".into());
+                } else if self.wizard.jar_tab == 1 && self.wizard.own_jar.is_none() {
+                    self.wizard.error = Some("Elige el archivo .jar que quieres usar.".into());
+                } else if jars::provider(&self.wizard.kind).is_none() {
+                    self.wizard.error = Some("Tipo de servidor desconocido.".into());
+                } else {
+                    self.wizard.step = 2;
+                }
+            }
+            2 => {
+                let port_text = self.text(&Field::WizardPort);
+                let port = port_text.trim().parse::<u16>().ok().filter(|p| *p > 0);
+                let memory = self.text(&Field::WizardMemory).trim().parse::<u32>().ok();
+                match (port, memory) {
+                    (None, _) => self.wizard.error = Some("El puerto debe ser un número entre 1 y 65535.".into()),
+                    (_, None) => self.wizard.error = Some("La memoria debe ser un número en MB.".into()),
+                    (Some(p), Some(m)) => {
+                        if let Some(other) = self.state.board.instances.iter().find(|i| i.port == p) {
+                            self.wizard.error = Some(format!(
+                                "El puerto {p} ya lo usa {}. Prueba con {} o pulsa «Siguiente libre».",
+                                other.name,
+                                self.state.board.next_free_port()
+                            ));
+                        } else if m < 256 {
+                            self.wizard.error = Some("La memoria mínima es 256 MB.".into());
+                        } else if m > self.state.board.settings.max_memory_mb {
+                            self.wizard.error = Some(format!(
+                                "El límite configurado es {} MB (Ajustes › Java).",
+                                self.state.board.settings.max_memory_mb
+                            ));
+                        } else if self.text(&Field::WizardFlags).contains('\n') {
+                            self.wizard.error = Some("Los flags deben ir en una sola línea.".into());
+                        } else {
+                            self.wizard.step = 3;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    pub fn wizard_back(&mut self, cx: &mut Context<Self>) {
+        self.wizard.error = None;
+        if self.wizard.step > 1 {
+            self.wizard.step -= 1;
+        }
+        cx.notify();
+    }
+
+    pub fn wizard_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.text(&Field::WizardName).trim().to_string();
+        let port = self.text(&Field::WizardPort).trim().parse::<u16>().unwrap_or(25565);
+        let memory = self.text(&Field::WizardMemory).trim().parse::<u32>().unwrap_or(2048);
+        let version = self.text(&Field::WizardVersion).trim().to_string();
+        let build_text = self.text(&Field::WizardBuild).trim().to_string();
+        let build = if build_text.is_empty() { None } else { Some(build_text) };
+        let flags = self.text(&Field::WizardFlags).trim().to_string();
+        let java = self.text(&Field::WizardJava).trim().to_string();
+        let own_jar = if self.wizard.jar_tab == 1 { self.wizard.own_jar.clone() } else { None };
+        let kind = self.wizard.kind.clone();
+        let req = NewInstanceRequest {
+            name: if own_jar.is_some() && self.wizard.jar_tab == 1 && version.is_empty() {
+                name
+            } else {
+                name
+            },
+            kind,
+            version: if own_jar.is_some() { String::new() } else { version.clone() },
+            build: if own_jar.is_some() { None } else { build },
+            memory_mb: memory,
+            port,
+            project_id: self.wizard.project_id,
+            accept_eula: self.wizard.accepts_eula,
+            own_jar,
+            flags: Some(flags),
+            java: Some(java),
+        };
+        match self.state.create_instance(&req) {
+            Ok(id) => {
+                self.modal = None;
+                self.focus_field = None;
+                let label = format!("Instancia {} creada", self.instance_name(id));
+                self.state.toast_ok(label);
+                self.open_instance(id, InstSub::Resumen, window, cx);
+            }
+            Err(e) => {
+                self.wizard.error = Some(e);
+            }
+        }
+        cx.notify();
+    }
+
+    fn modal_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let step = self.wizard.step;
+        let step_titles = ["Tipo y versión", "Java, memoria y puerto", "Carpeta y plugins"];
+        let title_text = step_titles[(step as usize).saturating_sub(1).min(2)];
+        let subtitle = format!("NUEVA INSTANCIA · PASO {} DE III", ["I", "II", "III"][(step as usize).saturating_sub(1).min(2)]);
+
+        let indicators = (0..3usize)
+            .map(|i| {
+                let n = i + 1;
+                let labels = ["Tipo y versión", "Java y memoria", "Carpeta y plugins"];
+                let active = n == step as usize;
+                let done = n < step as usize;
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_1()
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(18.))
+                            .h(px(18.))
+                            .rounded(px(9.))
+                            .bg(if active || done { navy() } else { paper2() })
+                            .text_color(if active || done { paper3() } else { mute() })
+                            .font_family(MONO)
+                            .text_size(px(8.))
+                            .child(if done { "✓".to_string() } else { n.to_string() }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                            .text_color(if active { ink() } else { mute() })
+                            .child(labels[i]),
+                    )
+                    .when(i < 2, |d| d.child(div().flex_1().h(px(1.)).bg(rule_soft())))
+            })
+            .collect::<Vec<_>>();
+
+        let body: AnyElement = match step {
+            1 => self.wizard_step_one(cx).into_any_element(),
+            2 => self.wizard_step_two(cx).into_any_element(),
+            _ => self.wizard_step_three(cx).into_any_element(),
+        };
+
+        let mut footer_buttons: Vec<AnyElement> = Vec::new();
+        if step > 1 {
+            footer_buttons.push(
+                btn_secondary(
+                    "wiz-back",
+                    "Atrás",
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.wizard_back(cx)),
+                )
+                .into_any_element(),
+            );
+        }
+        if step < 3 {
+            footer_buttons.push(
+                btn_primary(
+                    "wiz-next",
+                    "Continuar",
+                    cx.listener(|this, _: &ClickEvent, _window, cx| this.wizard_next(cx)),
+                )
+                .into_any_element(),
+            );
+        } else {
+            footer_buttons.push(
+                btn_primary(
+                    "wiz-create",
+                    "Crear instancia",
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.wizard_create(window, cx)),
+                )
+                .into_any_element(),
+            );
+        }
+
+        let error_box: Option<Div> = self.wizard.error.clone().map(|e| {
+            div()
+                .mx(px(22.))
+                .mt(px(10.))
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(4.))
+                .bg(err_bg())
+                .text_color(red())
+                .text_size(px(10.))
+                .child(e)
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .w(px(900.))
+            .max_h(px(780.))
+            .bg(paper())
+            .border_1()
+            .border_color(rule())
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(self.modal_title_bar(title_text, &subtitle, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .w_full()
+                    .px(px(22.))
+                    .py(px(12.))
+                    .bg(paper2())
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .children(indicators),
+            )
+                    .child(
+                        div()
+                            .id("wizard-body")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .pb(px(12.))
+                            .child(body),
+                    )
+            .children(error_box)
+            .child(self.modal_footer(
+                div().child(eyebrow(format!("PASO {step} DE III"), mute())).into_any_element(),
+                footer_buttons,
+            ))
+    }
+
+    fn wizard_step_one(&mut self, cx: &mut Context<Self>) -> Div {
+        let name_input = self.render_input(Field::WizardName, "paper-1", 0., false, cx);
+        let version_input = self.render_input(Field::WizardVersion, "1.21.4", 0., true, cx);
+        let build_input = self.render_input(Field::WizardBuild, "última", 0., true, cx);
+        let providers_rows: Vec<AnyElement> = jars::providers()
+            .into_iter()
+            .map(|p| {
+                let id = p.id.to_string();
+                let active = self.wizard.kind == p.id;
+                let label = p.label.to_string();
+                let api = format!("{} · {}", p.api, if p.supports_plugins { "plugins" } else { "mods" });
+                div()
+                    .id(SharedString::from(format!("wiz-kind-{}", p.id)))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .flex_1()
+                    .min_w(px(120.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if active { navy() } else { rule() })
+                    .bg(if active { ok_bg() } else { paper3() })
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(navy()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(label))
+                            .child(div().text_color(navy()).child(if active { "●" } else { "" })),
+                    )
+                    .child(div().font_family(MONO).text_size(px(7.5)).text_color(mute()).child(api))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.wizard.kind = id.clone();
+                        this.wizard.error = None;
+                        let suggested = match id.as_str() {
+                            "velocity" => "velocity-proxy",
+                            "fabric" => "fabric-1",
+                            "purpur" => "purpur-1",
+                            "vanilla" => "vanilla-1",
+                            _ => "paper-1",
+                        };
+                        let existing: Vec<String> = this.state.board.instances.iter().map(|i| i.name.clone()).collect();
+                        let unique = ops::unique_name(&existing, suggested);
+                        this.set_text(Field::WizardName, unique);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let quick_versions: Vec<AnyElement> = ["1.21.4", "1.21.1", "1.20.6", "1.20.4", "1.20.1"]
+            .iter()
+            .map(|v| {
+                let version = v.to_string();
+                let selected = self.text(&Field::WizardVersion) == *v;
+                div()
+                    .id(SharedString::from(format!("wiz-ver-{v}")))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(if selected { navy() } else { rule_soft() })
+                    .bg(if selected { ok_bg() } else { paper3() })
+                    .font_family(MONO)
+                    .text_size(px(8.5))
+                    .text_color(if selected { navy() } else { ink_soft() })
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(navy()))
+                    .child(version.clone())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_text(Field::WizardVersion, version.clone());
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let tab_download = self.wizard.jar_tab == 0;
+        let api_line = jars::provider(&self.wizard.kind)
+            .map(|p| format!("Se descarga desde la API oficial de {} ({}). Sin mirrors ni jars de terceros.", p.label, p.api))
+            .unwrap_or_default();
+        let own_jar_name = self
+            .wizard
+            .own_jar
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Ningún jar elegido".to_string());
+
+        let projects_rows: Vec<AnyElement> = {
+            let mut rows: Vec<AnyElement> = Vec::new();
+            let none_active = self.wizard.project_id.is_none();
+            rows.push(
+                div()
+                    .id("wiz-proj-none")
+                    .px(px(9.))
+                    .py(px(5.))
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(if none_active { navy() } else { rule_soft() })
+                    .bg(if none_active { ok_bg() } else { paper3() })
+                    .text_size(px(9.5))
+                    .text_color(if none_active { navy() } else { ink_soft() })
+                    .cursor_pointer()
+                    .child("Sin proyecto")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                        this.wizard.project_id = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+            for p in self.state.board.projects.clone() {
+                let pid = p.id;
+                let active = self.wizard.project_id == Some(pid);
+                let pname = p.name.clone();
+                rows.push(
+                    div()
+                        .id(SharedString::from(format!("wiz-proj-{pid}")))
+                        .px(px(9.))
+                        .py(px(5.))
+                        .rounded(px(3.))
+                        .border_1()
+                        .border_color(if active { navy() } else { rule_soft() })
+                        .bg(if active { ok_bg() } else { paper3() })
+                        .text_size(px(9.5))
+                        .text_color(if active { navy() } else { ink_soft() })
+                        .cursor_pointer()
+                        .child(pname)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.wizard.project_id = Some(pid);
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            }
+            rows
+        };
+
+        let accepts = self.wizard.accepts_eula;
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p(px(22.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label_section("NOMBRE DE LA INSTANCIA"))
+                    .child(name_input),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label_section("TIPO DE SERVIDOR"))
+                    .child(div().flex().flex_wrap().gap_2().children(providers_rows)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .flex_1()
+                            .child(label_section("VERSIÓN DE MINECRAFT"))
+                            .child(version_input)
+                            .child(div().flex().flex_wrap().gap_1().pt(px(2.)).children(quick_versions)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .w(px(180.))
+                            .child(label_section("BUILD (OPCIONAL)"))
+                            .child(build_input)
+                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("Vacío = última build")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label_section("ORIGEN DEL JAR"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_4()
+                            .border_b_1()
+                            .border_color(rule_soft())
+                            .child(
+                                div()
+                                    .id("wiz-tab-download")
+                                    .pb(px(5.))
+                                    .text_size(px(10.))
+                                    .font_weight(if tab_download { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                                    .text_color(if tab_download { navy() } else { mute() })
+                                    .border_b(px(2.))
+                                    .border_color(if tab_download { navy() } else { rgba(0x00000000) })
+                                    .cursor_pointer()
+                                    .child("Descargar servidor")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.wizard.jar_tab = 0;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("wiz-tab-own")
+                                    .pb(px(5.))
+                                    .text_size(px(10.))
+                                    .font_weight(if !tab_download { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                                    .text_color(if !tab_download { navy() } else { mute() })
+                                    .border_b(px(2.))
+                                    .border_color(if !tab_download { navy() } else { rgba(0x00000000) })
+                                    .cursor_pointer()
+                                    .child("Usar un jar propio")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        this.wizard.jar_tab = 1;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .when(tab_download, |d| {
+                        d.child(
+                            div()
+                                .mt_1()
+                                .px(px(10.))
+                                .py(px(7.))
+                                .rounded(px(4.))
+                                .bg(paper2())
+                                .text_size(px(9.5))
+                                .text_color(ink_soft())
+                                .child(api_line),
+                        )
+                    })
+                    .when(!tab_download, |d| {
+                        d.child(
+                            div()
+                                .mt_1()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .child(btn_secondary(
+                                    "wiz-pick-jar",
+                                    "Elegir un .jar del disco…",
+                                    cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                        if let Some(file) = rfd::FileDialog::new()
+                                            .set_title("Elegir jar de servidor")
+                                            .add_filter("Java archive", &["jar"])
+                                            .pick_file()
+                                        {
+                                            this.wizard.own_jar = Some(file);
+                                            cx.notify();
+                                        }
+                                    }),
+                                ))
+                                .child(div().font_family(MONO).text_size(px(9.)).text_color(mute()).child(own_jar_name)),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label_section("PROYECTO (OPCIONAL)"))
+                    .child(div().flex().flex_wrap().gap_2().children(projects_rows)),
+            )
+            .child(self.checkbox(
+                accepts,
+                "Aceptar el EULA de Mojang por mí (escribe eula=true en eula.txt)",
+                "wiz-eula",
+                cx,
+                |this| this.wizard.accepts_eula = !this.wizard.accepts_eula,
+            ))
+    }
+
+    fn wizard_step_two(&mut self, cx: &mut Context<Self>) -> Div {
+        let java_input = self.render_input(Field::WizardJava, "java", 0., true, cx);
+        let flags_input = self.render_input(Field::WizardFlags, "-XX:+UseG1GC", 0., true, cx);
+        let memory_input = self.render_input(Field::WizardMemory, "2048", 0., true, cx);
+        let port_input = self.render_input(Field::WizardPort, "25565", 0., true, cx);
+
+        let java_chips: Vec<AnyElement> = self
+            .state
+            .javas
+            .iter()
+            .take(6)
+            .cloned()
+            .map(|j| {
+                let path = j.path.clone();
+                let label = j.label();
+                let selected = self.text(&Field::WizardJava) == j.path;
+                div()
+                    .id(SharedString::from(format!("wiz-java-{}", j.path)))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(if selected { navy() } else { rule_soft() })
+                    .bg(if selected { ok_bg() } else { paper3() })
+                    .font_family(MONO)
+                    .text_size(px(8.))
+                    .text_color(if selected { navy() } else { ink_soft() })
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(navy()))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_text(Field::WizardJava, path.clone());
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let version = self.text(&Field::WizardVersion);
+        let build = self.text(&Field::WizardBuild);
+        let file_name = if build.trim().is_empty() {
+            jars::jar_file_name(&self.wizard.kind, &version, "")
+        } else {
+            jars::jar_file_name(&self.wizard.kind, &version, build.trim())
+        };
+        let destination = self.wizard_destination();
+        let max_memory = self.state.board.settings.max_memory_mb;
+        let port_value = self.text(&Field::WizardPort);
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p(px(22.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label_section("JAVA"))
+                    .child(java_input)
+                    .when(!java_chips.is_empty(), |d| {
+                        d.child(div().flex().flex_wrap().gap_1().pt(px(2.)).children(java_chips))
+                    })
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(px(8.))
+                            .text_color(mute())
+                            .child(format!(
+                                "Detectados {} Java en el equipo. Déjalo en «java» para usar el del PATH.",
+                                self.state.javas.len()
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label_section("FLAGS JVM"))
+                    .child(flags_input),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .flex_1()
+                            .child(label_section(format!("MEMORIA ASIGNADA · LÍMITE {max_memory} MB")))
+                            .child(memory_input)
+                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("Se aplica como -Xms y -Xmx en el arranque.")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .w(px(220.))
+                            .child(label_section("PUERTO"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().flex_1().child(port_input))
+                                    .child(btn_ghost(
+                                        "wiz-free-port",
+                                        "Siguiente libre",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            let p = this.state.board.next_free_port();
+                                            this.set_text(Field::WizardPort, p.to_string());
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px(px(12.))
+                    .py(px(9.))
+                    .rounded(px(4.))
+                    .bg(paper2())
+                    .child(label_section("SE CREARÁ"))
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(px(8.5))
+                            .text_color(ink_soft())
+                            .child(format!("Carpeta: {destination}")),
+                    )
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(px(8.5))
+                            .text_color(ink_soft())
+                            .child(if self.wizard.jar_tab == 0 {
+                                format!("Jar: {file_name} · descarga desde la API oficial")
+                            } else {
+                                "Jar: se copia el archivo elegido a la carpeta de la instancia".to_string()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(px(8.5))
+                            .text_color(ink_soft())
+                            .child(format!(
+                                "Puerto: {port_value} · EULA: {} · flags guardados por instancia",
+                                if self.wizard.accepts_eula { "aceptado" } else { "pendiente" }
+                            )),
+                    ),
+            )
+    }
+
+    fn wizard_step_three(&mut self, cx: &mut Context<Self>) -> Div {
+        let destination = self.wizard_destination();
+        let name = self.text(&Field::WizardName);
+        let slug = ops::slugify(&name);
+        let project_name = self
+            .wizard
+            .project_id
+            .and_then(|pid| self.state.board.find_project(pid))
+            .map(|p| p.name.clone());
+        let version = self.text(&Field::WizardVersion);
+        let build = self.text(&Field::WizardBuild);
+        let file_name = if self.wizard.jar_tab == 0 {
+            jars::jar_file_name(&self.wizard.kind, &version, if build.trim().is_empty() { "" } else { build.trim() })
+        } else {
+            self.wizard
+                .own_jar
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "jar propio".into())
+        };
+        let rows = [
+            ("Carpeta", destination.clone()),
+            ("Slug", slug),
+            ("Proyecto", project_name.unwrap_or_else(|| "Sin proyecto (instancia suelta)".into())),
+            ("Tipo", format!("{} {}", jars::provider(&self.wizard.kind).map(|p| p.label).unwrap_or("?"), version)),
+            ("Jar", file_name),
+            ("Memoria", format!("{} MB · {}", self.text(&Field::WizardMemory), self.text(&Field::WizardFlags))),
+            ("Java", self.text(&Field::WizardJava)),
+            ("Puerto", self.text(&Field::WizardPort)),
+            ("EULA", if self.wizard.accepts_eula { "eula=true" } else { "eula=false (tendrás que aceptarlo)" }.into()),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p(px(22.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px(px(14.))
+                    .py(px(12.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rule())
+                    .bg(paper3())
+                    .child(label_section("RESUMEN DE LA NUEVA INSTANCIA"))
+                    .children(rows.into_iter().map(|(k, v)| kv_row(k, v))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px(px(14.))
+                    .py(px(10.))
+                    .rounded(px(4.))
+                    .bg(ok_bg())
+                    .child(label_section("LO PROPIO DE CUBEDECK"))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(ink_soft())
+                            .child("Se crearán server.properties, eula.txt, config.yml, plugins/ y la fila en SQLite. Si hay proyecto, la instancia nace dentro de su carpeta y comparte su biblioteca de plugins."),
+                    ),
+            )
+    }
+}

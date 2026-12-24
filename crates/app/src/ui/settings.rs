@@ -1,0 +1,878 @@
+//! Ajustes en ocho secciones: General, Java, Instancias, Plugins, Editor,
+//! Despliegue, Consola y Actualizaciones.
+
+use gpui::prelude::*;
+use gpui::{div, px, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
+
+use super::widgets::*;
+use super::*;
+use crate::theme::*;
+use crate::theme::TABS_H as _;
+
+const SECTION_ICONS: [&str; 8] = ["▦", "◈", "▤", "⬡", "≡", "⇪", "▶", "↻"];
+
+impl CubeDeck {
+    pub fn sync_settings_inputs(&mut self) {
+        let s = self.state.board.settings.clone();
+        self.set_text(Field::SettingsDefaultJava, s.default_java);
+        self.set_text(Field::SettingsDefaultVersion, s.default_version);
+        self.set_text(Field::SettingsDefaultFlags, s.default_flags);
+        self.set_text(Field::SettingsMaxMemory, s.max_memory_mb.to_string());
+        self.set_text(Field::SettingsDefaultMemory, s.default_memory_mb.to_string());
+        self.set_text(Field::SettingsSuffixPlugin, s.disable_suffix_plugin);
+        self.set_text(Field::SettingsSuffixMod, s.disable_suffix_mod);
+    }
+
+    pub fn apply_settings_inputs(&mut self, show_toast: bool, cx: &mut Context<Self>) {
+        let mut s = self.state.board.settings.clone();
+        let mut error: Option<String> = None;
+        let max_raw = self.text(&Field::SettingsMaxMemory).trim().to_string();
+        match max_raw.parse::<u32>() {
+            Ok(v) if (512..=1_048_576).contains(&v) => s.max_memory_mb = v,
+            _ => error = Some("El límite de memoria debe ser un número de MB (mínimo 512).".into()),
+        }
+        let def_raw = self.text(&Field::SettingsDefaultMemory).trim().to_string();
+        match def_raw.parse::<u32>() {
+            Ok(v) => s.default_memory_mb = v.clamp(256, s.max_memory_mb),
+            Err(_) => error = Some("La memoria por defecto debe ser un número de MB.".into()),
+        }
+        let java = self.text(&Field::SettingsDefaultJava).trim().to_string();
+        if !java.is_empty() {
+            s.default_java = java;
+        }
+        let version = self.text(&Field::SettingsDefaultVersion).trim().to_string();
+        if !version.is_empty() {
+            s.default_version = version;
+        }
+        s.default_flags = self.text(&Field::SettingsDefaultFlags).trim().to_string();
+        let sp = self.text(&Field::SettingsSuffixPlugin).trim().trim_start_matches('.').to_string();
+        if !sp.is_empty() && !sp.contains(['/', '\\', ' ']) {
+            s.disable_suffix_plugin = sp;
+        } else {
+            error = Some("El sufijo de plugins no puede estar vacío ni tener espacios o barras.".into());
+        }
+        let sm = self.text(&Field::SettingsSuffixMod).trim().trim_start_matches('.').to_string();
+        if !sm.is_empty() && !sm.contains(['/', '\\', ' ']) {
+            s.disable_suffix_mod = sm;
+        } else {
+            error = Some("El sufijo de mods no puede estar vacío ni tener espacios o barras.".into());
+        }
+        self.state.board.settings = s;
+        self.state.persist_settings();
+        self.sync_settings_inputs();
+        if let Some(e) = error {
+            self.state.toast_err(e);
+        } else if show_toast {
+            self.state.toast_ok("Ajustes guardados en SQLite y prefs.txt");
+        }
+        cx.notify();
+    }
+
+    fn settings_toggle(
+        &self,
+        title_text: &str,
+        desc: &str,
+        checked: bool,
+        id: &'static str,
+        cx: &mut Context<Self>,
+        on_toggle: impl Fn(&mut CubeDeck) + 'static,
+    ) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .w_full()
+            .py(px(10.))
+            .border_b_1()
+            .border_color(rule_soft())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .flex_1()
+                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(title_text.to_string()))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(desc.to_string())),
+            )
+            .child(
+                div()
+                    .id(id)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .w(px(38.))
+                    .h(px(20.))
+                    .rounded(px(10.))
+                    .bg(if checked { navy() } else { rule_soft() })
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .w(px(14.))
+                            .h(px(14.))
+                            .rounded(px(7.))
+                            .bg(paper3())
+                            .ml(if checked { px(21.) } else { px(3.) }),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        on_toggle(this);
+                        this.state.persist_settings();
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn settings_input_row(&self, label: &str, desc: &str, field: Field, mono: bool, width: f32, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .w_full()
+            .py(px(8.))
+            .border_b_1()
+            .border_color(rule_soft())
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .flex_1()
+                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(label.to_string()))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(desc.to_string())),
+            )
+            .child(self.render_input(field, "", width, mono, cx))
+    }
+
+    fn settings_header(&self, title_text: &str, cx: &mut Context<Self>) -> Div {
+        let section_title = SETTINGS_SECTIONS
+            .iter()
+            .find(|(s, _, _)| *s == self.settings_section)
+            .map(|(_, _, title)| title.to_uppercase())
+            .unwrap_or_default();
+        div()
+            .flex()
+            .items_end()
+            .justify_between()
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(eyebrow(format!("AJUSTES {section_title}"), navy()))
+                    .child(title(title_text, 25.)),
+            )
+            .child(btn_primary(
+                "settings-save",
+                "Guardar",
+                cx.listener(|this, _: &ClickEvent, _window, cx| this.apply_settings_inputs(true, cx)),
+            ))
+    }
+
+    pub fn view_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let _ = window;
+        if self.text(&Field::SettingsDefaultVersion).is_empty() && !self.state.board.settings.default_version.is_empty() {
+            self.sync_settings_inputs();
+        }
+        let nav: Vec<AnyElement> = SETTINGS_SECTIONS
+            .iter()
+            .enumerate()
+            .map(|(i, (section, label, _))| {
+                let section = *section;
+                let active = self.settings_section == section;
+                div()
+                    .id(SharedString::from(format!("settings-nav-{i}")))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(4.))
+                    .when(active, |d| d.bg(paper3()).border_1().border_color(navy()))
+                    .when(!active, |d| d.cursor_pointer().hover(|s| s.bg(rgb(0xE4EAF0))))
+                    .child(glyph(SECTION_ICONS[i], if active { navy() } else { mute() }, 12.))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                            .text_color(if active { ink() } else { ink_soft() })
+                            .child(*label),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        if this.settings_section != section {
+                            this.apply_settings_inputs(false, cx);
+                        }
+                        this.settings_section = section;
+                        this.sync_settings_inputs();
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let left = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .w(px(200.))
+            .flex_none()
+            .h_full()
+            .px(px(12.))
+            .py(px(14.))
+            .bg(paper2())
+            .border_r_1()
+            .border_color(rule_soft())
+            .child(div().px(px(6.)).pb(px(6.)).child(label_section("AJUSTES")))
+            .children(nav)
+            .child(div().flex_1())
+            .child(
+                div()
+                    .px(px(6.))
+                    .font_family(MONO)
+                    .text_size(px(8.))
+                    .text_color(mute())
+                    .child(format!("CubeDeck v{}", crate::state::APP_VERSION)),
+            );
+
+        let content: AnyElement = match self.settings_section {
+            SettingsSection::General => self.settings_general(cx).into_any_element(),
+            SettingsSection::Java => self.settings_java(cx).into_any_element(),
+            SettingsSection::Instancias => self.settings_instances(cx).into_any_element(),
+            SettingsSection::Plugins => self.settings_plugins(cx).into_any_element(),
+            SettingsSection::Editor => self.settings_editor(cx).into_any_element(),
+            SettingsSection::Despliegue => self.settings_deploy(cx).into_any_element(),
+            SettingsSection::Consola => self.settings_console(cx).into_any_element(),
+            SettingsSection::Actualizaciones => self.settings_updates(cx).into_any_element(),
+        };
+        let title_text = SETTINGS_SECTIONS
+            .iter()
+            .find(|(s, _, _)| *s == self.settings_section)
+            .map(|(_, _, title)| *title)
+            .unwrap_or("Ajustes");
+
+        let right = div()
+            .id("settings-scroll")
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .min_h(px(0.))
+            .min_w(px(0.))
+            .h_full()
+            .overflow_y_scroll()
+            .px(px(PAD_X))
+            .py(px(16.))
+            .child(self.settings_header(title_text, cx))
+            .child(content)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(4.))
+                    .bg(paper2())
+                    .font_family(MONO)
+                    .text_size(px(8.))
+                    .text_color(mute())
+                    .child("ⓘ")
+                    .child("Cada cambio se guarda en SQLite (<raíz>/cubedeck.db) y en prefs.txt; los valores por defecto afectan a la siguiente instancia creada."),
+            );
+
+        div().flex().flex_row().flex_1().min_h(px(0.)).w_full().child(left).child(right)
+    }
+
+    fn settings_general(&mut self, cx: &mut Context<Self>) -> Div {
+        let root_display = self
+            .state
+            .root
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let root_card = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .w_full()
+            .p(px(16.))
+            .rounded(px(6.))
+            .bg(paper3())
+            .border_1()
+            .border_color(navy())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(label_section("CARPETA RAÍZ · OBLIGATORIA"))
+                    .child(chip("CONFIGURADA")),
+            )
+            .child(
+                div()
+                    .text_size(px(9.5))
+                    .text_color(ink_soft())
+                    .child("Todo lo que crea CubeDeck vive aquí: instancias, proyectos, jars descargados, backups y logs. Si cambias la ruta no se mueve nada; lo existente se queda donde está."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_1()
+                            .h(px(32.))
+                            .px(px(10.))
+                            .rounded(px(4.))
+                            .bg(paper())
+                            .border_1()
+                            .border_color(rule_soft())
+                            .font_family(MONO)
+                            .text_size(px(9.5))
+                            .text_color(ink())
+                            .child(glyph("▭", mute(), 12.))
+                            .child(root_display),
+                    )
+                    .child(btn_primary(
+                        "settings-root-browse",
+                        "Examinar…",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            if this.state.live_count() > 0 {
+                                this.state.toast_err("Detén las instancias en marcha antes de cambiar la carpeta raíz.");
+                                cx.notify();
+                                return;
+                            }
+                            let Some(folder) = rfd::FileDialog::new()
+                                .set_title("Elegir nueva carpeta raíz")
+                                .pick_folder()
+                            else {
+                                return;
+                            };
+                            match this.state.open_root(folder) {
+                                Ok(()) => {
+                                    this.tabs = vec![Tab::Home];
+                                    this.active = Tab::Home;
+                                    this.active_project = None;
+                                    this.active_instance = None;
+                                    this.editor = EditorState::default();
+                                    this.focus_field = None;
+                                    this.sync_settings_inputs();
+                                    this.sync_project_inputs();
+                                    let root = this.state.root.clone().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+                                    this.state.toast_ok(format!("Carpeta raíz cambiada a {root}"));
+                                }
+                                Err(e) => this.state.toast_err(e),
+                            }
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(
+                        ["instances/", "projects/", "cache/jars/", "backups/", "logs/", "library/"]
+                            .iter()
+                            .map(|c| chip(*c))
+                            .collect::<Vec<_>>(),
+                    ),
+            );
+
+        let kind = self.state.board.settings.default_kind.clone();
+        let kind_chips: Vec<AnyElement> = jars::providers()
+            .into_iter()
+            .map(|p| {
+                let active = kind == p.id;
+                let id = p.id.to_string();
+                let label = p.label.to_string();
+                div()
+                    .id(SharedString::from(format!("settings-kind-{}", p.id)))
+                    .px(px(10.))
+                    .py(px(5.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if active { navy() } else { rule_soft() })
+                    .bg(if active { ok_bg() } else { paper3() })
+                    .text_size(px(9.5))
+                    .text_color(if active { navy() } else { ink_soft() })
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(navy()))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.state.board.settings.default_kind = id.clone();
+                        this.state.persist_settings();
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w_full()
+            .child(root_card)
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("VALORES POR DEFECTO PARA NUEVAS INSTANCIAS"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_4()
+                            .w_full()
+                            .py(px(8.))
+                            .border_b_1()
+                            .border_color(rule_soft())
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child("Tipo de servidor por defecto"))
+                                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("el asistente lo preselecciona")),
+                            )
+                            .child(div().flex().items_center().gap_1().children(kind_chips)),
+                    )
+                    .child(self.settings_input_row("Versión por defecto", "se propone en el asistente", Field::SettingsDefaultVersion, true, 150., cx))
+                    .child(self.settings_input_row("Flags JVM por defecto", "se copian a cada instancia nueva", Field::SettingsDefaultFlags, true, 380., cx)),
+            )
+    }
+
+    fn settings_java(&mut self, cx: &mut Context<Self>) -> Div {
+        let current = self.text(&Field::SettingsDefaultJava);
+        let java_rows: Vec<AnyElement> = self
+            .state
+            .javas
+            .iter()
+            .take(12)
+            .cloned()
+            .map(|j| {
+                let path = j.path.clone();
+                let in_use = current.eq_ignore_ascii_case(&j.path);
+                let label = j.label();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(7.))
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .child(dot(if in_use { navy() } else { rule() }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(label))
+                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(j.path.clone())),
+                    )
+                    .child(chip(j.source.clone()))
+                    .when(in_use, |d| d.child(pill("EN USO", ok_bg(), navy())))
+                    .when(!in_use, |d| {
+                        d.child(btn_ghost(
+                            SharedString::from(format!("java-use-{}", j.path)),
+                            "Usar",
+                            cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.state.board.settings.default_java = path.clone();
+                                this.state.persist_settings();
+                                this.sync_settings_inputs();
+                                this.state.toast_ok("Java por defecto actualizado");
+                                cx.notify();
+                            }),
+                        ))
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let detected = self.state.javas.len();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w_full()
+            .child(
+                card()
+                    .w_full()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .border_b_1()
+                            .border_color(rule_soft())
+                            .child(label_section(format!("JAVA DETECTADO · {detected} INSTALACIONES")))
+                            .child(btn_secondary(
+                                "java-refresh",
+                                "↻ Volver a detectar",
+                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.state.refresh_javas();
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    .when(java_rows.is_empty(), |d| {
+                        d.child(div().p(px(16.)).text_size(px(10.)).text_color(mute()).child("No se detectó ningún Java en PATH, JAVA_HOME ni Program Files (Temurin, GraalVM, Oracle…). Instala un JDK o escribe la ruta completa abajo."))
+                    })
+                    .children(java_rows),
+            )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("JAVA POR DEFECTO"))
+                    .child(self.settings_input_row("Ejecutable de Java", "ruta completa o «java» para usar el del PATH", Field::SettingsDefaultJava, true, 380., cx))
+                    .child(self.settings_input_row("Límite de memoria por instancia (MB)", "el asistente no permite superar este valor", Field::SettingsMaxMemory, true, 120., cx))
+                    .child(div().pt(px(4.)).text_size(px(9.)).text_color(mute()).child("La detección sondea PATH, JAVA_HOME y fabricantes en Program Files. El valor por defecto se guarda en SQLite y en prefs.txt (clave java).")),
+            )
+    }
+
+    fn settings_instances(&mut self, cx: &mut Context<Self>) -> Div {
+        let s = self.state.board.settings.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w_full()
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("VALORES DE INSTANCIA"))
+                    .child(self.settings_input_row("Memoria por defecto (MB)", "se propone al crear una instancia nueva", Field::SettingsDefaultMemory, true, 120., cx))
+                    .child(self.settings_toggle(
+                        "Aceptar el EULA de Mojang por defecto",
+                        "escribe eula=true en las nuevas instancias",
+                        s.accept_eula,
+                        "toggle-accept-eula",
+                        cx,
+                        |this| this.state.board.settings.accept_eula = !this.state.board.settings.accept_eula,
+                    ))
+                    .child(self.settings_toggle(
+                        "Abrir la consola al arrancar",
+                        "al iniciar una instancia se abre su pestaña Consola",
+                        s.open_console_on_start,
+                        "toggle-open-console",
+                        cx,
+                        |this| this.state.board.settings.open_console_on_start = !this.state.board.settings.open_console_on_start,
+                    ))
+                    .child(self.settings_toggle(
+                        "Detener todas las instancias al cerrar",
+                        "si hay procesos vivos se pide confirmación y se envía stop",
+                        s.stop_all_on_close,
+                        "toggle-stop-all",
+                        cx,
+                        |this| this.state.board.settings.stop_all_on_close = !this.state.board.settings.stop_all_on_close,
+                    )),
+            )
+            .child(div().pt(px(4.)).font_family(MONO).text_size(px(8.)).text_color(mute()).child("Estos valores se aplican a la siguiente instancia creada desde el asistente."))
+    }
+
+    fn settings_plugins(&mut self, cx: &mut Context<Self>) -> Div {
+        let s = self.state.board.settings.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w_full()
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("SUFIJOS DE DESACTIVADO"))
+                    .child(self.settings_input_row("Sufijo para plugins", "un plugin activo termina en .jar; al desactivar pasa a .jar.<sufijo>", Field::SettingsSuffixPlugin, true, 120., cx))
+                    .child(self.settings_input_row("Sufijo para mods", "mismo comportamiento para mods de Fabric", Field::SettingsSuffixMod, true, 120., cx))
+                    .child(self.settings_toggle(
+                        "Compartir jars entre instancias",
+                        "los jars descargados se guardan una vez en cache/jars y se copian a cada instancia",
+                        s.share_jars,
+                        "toggle-share-jars",
+                        cx,
+                        |this| this.state.board.settings.share_jars = !this.state.board.settings.share_jars,
+                    ))
+                    .child(div().pt(px(4.)).text_size(px(9.)).text_color(mute()).child("Los plugins de proyecto se guardan en library/<proyecto>/ y se sincronizan a las instancias con «Sincronizar copia».")),
+            )
+    }
+
+    fn settings_editor(&mut self, cx: &mut Context<Self>) -> Div {
+        let formats = [
+            ("yaml · yml", "serde_yaml · cuenta claves y devuelve la línea del error"),
+            ("json", "serde_json · línea y columna del error"),
+            ("toml", "toml · línea del error a partir del span"),
+            ("properties", "clave=valor o clave:valor · comentarios # y !"),
+            ("otros", "extensión desconocida · se muestra sin validar"),
+        ];
+        let font_size = self.state.prefs.editor_font_size;
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w_full()
+            .child(
+                card()
+                    .w_full()
+                    .child(div().px(px(14.)).py(px(10.)).border_b_1().border_color(rule_soft()).child(label_section("FORMATOS Y VALIDACIÓN")))
+                    .children(formats.into_iter().map(|(name, desc)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .w_full()
+                            .px(px(14.))
+                            .py(px(8.))
+                            .border_b_1()
+                            .border_color(rule_soft())
+                            .child(div().font_family(MONO).text_size(px(9.)).text_color(navy()).w(px(110.)).child(name))
+                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).flex_1().child(desc))
+                    })),
+            )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_2()
+                    .child(label_section("EDITOR"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child("Tamaño de letra del editor"))
+                                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("actual: {font_size} px · se guarda en prefs.txt"))),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(btn_secondary(
+                                        "editor-font-minus",
+                                        "−",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            this.state.prefs.editor_font_size = this.state.prefs.editor_font_size.saturating_sub(1).clamp(9, 24);
+                                            this.state.persist_prefs();
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(div().font_family(MONO).text_size(px(10.)).text_color(ink()).w(px(24.)).child(font_size.to_string()))
+                                    .child(btn_secondary(
+                                        "editor-font-plus",
+                                        "＋",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            this.state.prefs.editor_font_size = (this.state.prefs.editor_font_size + 1).clamp(9, 24);
+                                            this.state.persist_prefs();
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
+                    )
+                    .child(div().text_size(px(9.)).text_color(mute()).child("El editor abre config.yml de la instancia activa y los config.yml de sus plugins. Valida con cfg al guardar: si hay un error muestra la línea y no escribe el archivo.")),
+            )
+    }
+
+    fn settings_deploy(&mut self, cx: &mut Context<Self>) -> Div {
+        let targets = self.state.prefs.deploy_targets.clone();
+        let rows: Vec<Div> = targets
+            .iter()
+            .enumerate()
+            .map(|(i, target)| {
+                let t = target.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(7.))
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .child(glyph("▭", navy(), 12.))
+                    .child(div().font_family(MONO).text_size(px(9.)).text_color(ink()).flex_1().child(target.clone()))
+                    .child(btn_ghost(
+                        SharedString::from(format!("deploy-del-{i}")),
+                        "Quitar",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            let t = t.clone();
+                            this.state.prefs.deploy_targets.retain(|x| x != &t);
+                            this.state.persist_prefs();
+                            this.state.toast_ok("Destino eliminado");
+                            cx.notify();
+                        }),
+                    ))
+            })
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w_full()
+            .child(
+                card()
+                    .w_full()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .border_b_1()
+                            .border_color(rule_soft())
+                            .child(label_section(format!("DESTINOS DE DESPLIEGUE · {}", targets.len())))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(btn_secondary(
+                                        "deploy-add",
+                                        "＋ Añadir destino",
+                                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                                            this.set_text(Field::ModalInput, "");
+                                            let hint = "Ruta de la carpeta destino (se creará <destino>/<instancia>).".to_string();
+                                            this.open_modal(
+                                                Modal::Prompt {
+                                                    title: "Nuevo destino de despliegue".into(),
+                                                    hint,
+                                                    action: PromptAction::DeployTarget,
+                                                },
+                                                window,
+                                                cx,
+                                            );
+                                            this.focus_field = Some(Field::ModalInput);
+                                            window.focus(&this.focus, cx);
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(btn_primary(
+                                        "deploy-now",
+                                        "⇪ Desplegar una instancia",
+                                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                                            if this.state.board.instances.is_empty() {
+                                                this.state.toast_err("No hay instancias para desplegar.");
+                                                cx.notify();
+                                            } else {
+                                                this.open_modal(Modal::PickInstanceToDeploy, window, cx);
+                                            }
+                                        }),
+                                    )),
+                            ),
+                    )
+                    .when(rows.is_empty(), |d| {
+                        d.child(div().p(px(16.)).text_size(px(10.)).text_color(mute()).child("Sin destinos configurados. Añade una carpeta local o de red; al desplegar se copia la instancia completa y se registra el evento."))
+                    })
+                    .children(rows),
+            )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("CÓMO FUNCIONA"))
+                    .child(div().text_size(px(9.5)).text_color(ink_soft()).child("Desplegar copia la carpeta de la instancia en cada destino como <destino>/<nombre-instancia>, sobrescribiendo archivos. Los destinos se guardan en prefs.txt (clave deploy)."))
+                    .child(div().text_size(px(9.5)).text_color(mute()).child("Se recomienda detener la instancia antes de desplegar para que los mundos y la configuración estén consistentes.")),
+            )
+    }
+
+    fn settings_console(&mut self, cx: &mut Context<Self>) -> Div {
+        let autoscroll = self.state.prefs.console_autoscroll;
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .w_full()
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("CONSOLA"))
+                    .child(self.settings_toggle(
+                        "Seguir la salida automáticamente",
+                        "al llegar líneas nuevas la consola baja al final",
+                        autoscroll,
+                        "toggle-console-autoscroll",
+                        cx,
+                        |this| {
+                            this.state.prefs.console_autoscroll = !this.state.prefs.console_autoscroll;
+                            this.state.persist_prefs();
+                        },
+                    ))
+                    .child(div().pt(px(4.)).text_size(px(9.5)).text_color(mute()).child("La consola guarda hasta 8000 líneas en memoria por sesión. Los eventos de Cubedeck se persisten en SQLite y el log unificado se puede exportar a <raíz>/logs/session-*.log."))
+                    .child(div().text_size(px(9.5)).text_color(mute()).child("El lector de consola usa stdout, stderr y stdin del proceso Java; los comandos se envían con Enter desde la vista Consola.")),
+            )
+    }
+
+    fn settings_updates(&mut self, cx: &mut Context<Self>) -> Div {
+        let (is_error, status) = match &self.state.update_status {
+            Some((err, msg)) => (*err, msg.clone()),
+            None => (false, "Pulsa «Comprobar versión» para consultar las releases de GitHub.".to_string()),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w_full()
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_2()
+                    .child(label_section("VERSIÓN DE CUBEDECK"))
+                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(26.)).text_color(ink()).child(format!("v{}", crate::state::APP_VERSION)))
+                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child("canal: releases de github.com/Jozeeh/cubedeck"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(btn_primary(
+                                "update-check",
+                                "↻ Comprobar versión",
+                                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                    this.state.spawn_update_check();
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(px(8.5))
+                                    .text_color(if is_error { red() } else { ink_soft() })
+                                    .child(status),
+                            ),
+                    ),
+            )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("NOTAS"))
+                    .child(div().text_size(px(9.5)).text_color(ink_soft()).child("La comprobación consulta la última release publicada en GitHub. Si el repositorio todavía no tiene releases, se muestra la versión actual sin error."))
+                    .child(div().text_size(px(9.5)).text_color(mute()).child("La versión compilada se obtiene del paquete (Cargo.toml) y se muestra también en la barra de estado.")),
+            )
+    }
+}

@@ -1,0 +1,2114 @@
+//! Vista de instancia: cabecera y nueve sub-pestañas (Resumen, Consola,
+//! Archivos, Plugins, Backups, Programaciones, Red, Arranque y Actividad).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use chrono::{Local, TimeZone};
+use gpui::prelude::*;
+use gpui::{div, px, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
+
+use super::home::{kind_version, provider_label, state_color};
+use super::project::level_color;
+use super::widgets::*;
+use super::*;
+use crate::schedule::{self, ScheduleKind};
+use crate::state::format_bytes;
+use crate::theme::*;
+use model::State;
+
+fn open_with_os(path: &Path, is_dir: bool) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = if is_dir {
+            let mut c = Command::new("explorer");
+            c.arg(path);
+            c
+        } else {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "start", "", &path.to_string_lossy()]);
+            c
+        };
+        let _ = cmd.creation_flags(0x0800_0000).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let _ = Command::new(opener).arg(path).spawn();
+    }
+}
+
+fn file_icon(name: &str, is_dir: bool) -> &'static str {
+    if is_dir {
+        return "▸";
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".jar") {
+        "◈"
+    } else if lower.ends_with(".yml") || lower.ends_with(".yaml") {
+        "≡"
+    } else if lower.ends_with(".json") || lower.ends_with(".toml") {
+        "{}"
+    } else if lower.ends_with(".properties") || lower.ends_with(".txt") || lower.ends_with(".log") {
+        "▤"
+    } else if lower.ends_with(".db") || lower.ends_with(".sqlite") {
+        "▦"
+    } else {
+        "·"
+    }
+}
+
+fn modified_label(meta: &fs::Metadata) -> String {
+    meta.modified()
+        .ok()
+        .map(|t| {
+            let dt: chrono::DateTime<Local> = t.into();
+            dt.format("%d/%m %H:%M").to_string()
+        })
+        .unwrap_or_default()
+}
+
+impl CubeDeck {
+    pub fn view_instance(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let Some(inst) = self.state.board.find_instance(id).cloned() else {
+            return div().flex().flex_col().flex_1().items_center().justify_center().child(empty_state(
+                "Instancia no encontrada",
+                "Vuelve a Inicio para elegir otra instancia.",
+            ));
+        };
+        let subtabs = self.inst_sub_bar(&inst, cx);
+        let header = self.inst_header(&inst, window, cx);
+        let content: AnyElement = match self.inst_sub {
+            InstSub::Resumen => self.instance_summary_view(&inst, cx),
+            InstSub::Consola => self.instance_console_view(&inst, cx),
+            InstSub::Archivos => self.instance_files_view(&inst, cx),
+            InstSub::Plugins => self.instance_plugins_view(&inst, window, cx),
+            InstSub::Backups => self.instance_backups_view(&inst, window, cx),
+            InstSub::Programaciones => self.instance_schedules_view(&inst, cx),
+            InstSub::Red => self.instance_network_view(&inst, cx),
+            InstSub::Arranque => self.instance_launch_view(&inst, cx),
+            InstSub::Actividad => self.instance_activity_view(&inst, cx),
+        };
+        let _ = window;
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .child(subtabs)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .flex_none()
+                            .w_full()
+                            .px(px(PAD_X))
+                            .pt(px(12.))
+                            .pb(px(10.))
+                            .child(header),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .w_full()
+                            .px(px(PAD_X))
+                            .pb(px(14.))
+                            .overflow_hidden()
+                            .child(content),
+                    ),
+            )
+    }
+
+    fn inst_sub_bar(&self, inst: &model::Instance, cx: &mut Context<Self>) -> Div {
+        let tabs: Vec<AnyElement> = INST_SUBS
+            .into_iter()
+            .map(|(sub, label)| {
+                let active = self.inst_sub == sub;
+                div()
+                    .id(SharedString::from(format!("inst-sub-{label}")))
+                    .flex()
+                    .items_center()
+                    .h_full()
+                    .px(px(12.))
+                    .border_b(px(2.))
+                    .border_color(if active { navy() } else { rgba(0x00000000) })
+                    .text_size(px(10.))
+                    .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+                    .text_color(if active { navy() } else { mute() })
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(ink()))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.inst_sub = sub;
+                        if sub == InstSub::Consola {
+                            this.focus_field = Some(Field::ConsoleInput);
+                            window.focus(&this.focus, cx);
+                        } else {
+                            this.focus_field = None;
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        let info = format!(
+            "{} {} · :{} · {}",
+            provider_label(inst),
+            ops::version_from_jar(&inst.jar).unwrap_or_else(|| "—".into()),
+            inst.port,
+            inst.state.label().to_uppercase()
+        );
+        div()
+            .flex()
+            .items_center()
+            .flex_none()
+            .w_full()
+            .h(px(SUBTABS_H))
+            .px(px(PAD_X))
+            .bg(paper())
+            .border_b_1()
+            .border_color(rule_soft())
+            .child(div().flex().items_center().h_full().children(tabs))
+            .child(div().flex_1())
+            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(info))
+    }
+
+    fn inst_header(&self, inst: &model::Instance, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let _ = window;
+        let id = inst.id;
+        let project = self.state.board.find_project_opt(inst.project);
+        let project_name = project.map(|p| p.name.clone()).unwrap_or_else(|| "sin proyecto".to_string());
+        let eyebrow_text = format!(
+            "INSTANCIA · {} {} · PROYECTO {}",
+            provider_label(inst).to_uppercase(),
+            ops::version_from_jar(&inst.jar).unwrap_or_else(|| "SIN JAR".into()),
+            project_name
+        );
+        let busy = self.state.running.contains_key(&id) || matches!(inst.state, State::Starting | State::Stopping);
+        let running = self.state.running.contains_key(&id);
+        let download = self.state.downloads.get(&id).cloned();
+        let toggle_label = if busy { "■ Detener" } else { "▶ Iniciar" };
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .min_w(px(0.))
+                    .flex_1()
+                    .child(eyebrow(eyebrow_text, navy()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_family(DISPLAY)
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_size(px(24.))
+                                    .text_color(ink())
+                                    .child(inst.name.clone()),
+                            )
+                            .child(pill(inst.state.label().to_uppercase(), if running { ok_bg() } else if inst.state == State::Crashed { err_bg() } else { warn_bg() }, if running { navy() } else if inst.state == State::Crashed { red() } else { mute() }))
+                            .when(download.is_some(), |d| {
+                                d.child(pill(
+                                    format!("DESCARGANDO {}", download.clone().unwrap_or_default().to_uppercase()),
+                                    warn_bg(),
+                                    rgb(0x8A5A10),
+                                ))
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(btn_primary(
+                        "inst-open-console",
+                        "▤ Consola",
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.open_instance(id, InstSub::Consola, window, cx);
+                        }),
+                    ))
+                    .child(btn_secondary(
+                        "inst-restart",
+                        "↻ Reiniciar",
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.restart_instance(id, window, cx);
+                        }),
+                    ))
+                    .child(
+                        if busy {
+                            btn_secondary(
+                                SharedString::from("inst-toggle"),
+                                if inst.state == State::Stopping { "■ Deteniendo…" } else { toggle_label },
+                                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.toggle_instance(id, window, cx);
+                                }),
+                            )
+                        } else {
+                            btn_primary(
+                                "inst-toggle",
+                                toggle_label,
+                                cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.toggle_instance(id, window, cx);
+                                }),
+                            )
+                        },
+                    ),
+            )
+    }
+
+    // -----------------------------------------------------------------
+    // Resumen
+    // -----------------------------------------------------------------
+
+    fn instance_summary_view(&mut self, inst: &model::Instance, cx: &mut Context<Self>) -> AnyElement {
+        let id = inst.id;
+        let root = self.state.root.clone().unwrap_or_default();
+        let dir = ops::resolve_dir(&root, &inst.dir);
+        let cores = self.state.sys.cpus().len().max(1) as f32;
+        let running = self.state.running.get(&id);
+        let cpu_text = match running {
+            Some(r) if r.ready || r.cpu > 0.0 => format!("{:.0} %", (r.cpu / cores).clamp(0.0, 100.0)),
+            _ if running.is_some() => "—".to_string(),
+            _ => "—".to_string(),
+        };
+        let mem_text = match running {
+            Some(r) if r.memory_bytes > 0 => format_bytes(r.memory_bytes),
+            _ => "—".to_string(),
+        };
+        let mem_sub = match running {
+            Some(r) if r.memory_bytes > 0 => format!(
+                "de {} MB · {:.0} %",
+                inst.memory_mb,
+                (r.memory_bytes as f64 / (inst.memory_mb as f64 * 1024.0 * 1024.0)) * 100.0
+            ),
+            _ => format!("de {} MB asignada", inst.memory_mb),
+        };
+        let disk = ops::dir_size(&dir);
+        let players = running.map(|r| r.players.clone()).unwrap_or_default();
+
+        let metric_card = |label: &str, glyph_str: &'static str, value: String, sub: String| -> Div {
+            card_pad()
+                .flex_1()
+                .min_w(px(150.))
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .w_full()
+                        .child(label_section(label))
+                        .child(glyph(glyph_str, navy(), 12.)),
+                )
+                .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(19.)).text_color(ink()).child(value))
+                .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(sub))
+        };
+
+        let metrics = div()
+            .flex()
+            .flex_row()
+            .gap_3()
+            .w_full()
+            .child(metric_card("CPU", "◉", cpu_text, format!("{cores:.0} núcleos")))
+            .child(metric_card("MEMORIA", "▦", mem_text, mem_sub))
+            .child(metric_card("DISCO", "▤", format_bytes(disk), "carpeta de la instancia".to_string()))
+            .child(metric_card(
+                "JUGADORES",
+                "♟",
+                format!("{}", players.len()),
+                format!("de 20 · {}", if players.is_empty() { "sin conexiones" } else { "en línea" }),
+            ));
+
+        // Gráfica de CPU
+        let history: Vec<f32> = running
+            .map(|r| r.cpu_history.iter().rev().take(48).rev().map(|v| (v / cores).clamp(0.0, 100.0)).collect())
+            .unwrap_or_default();
+        let max_val = history.iter().cloned().fold(0.0f32, f32::max);
+        let avg = if history.is_empty() { 0.0 } else { history.iter().sum::<f32>() / history.len() as f32 };
+        let current = history.last().cloned().unwrap_or(0.0);
+        let bars: Vec<Div> = if history.is_empty() {
+            vec![div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child("Sin muestras de CPU todavía. Arranca la instancia para ver la gráfica.")]
+        } else {
+            history
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let h = 4.0 + (v / 100.0).clamp(0.0, 1.0) * 44.0;
+                    let recent = i + 6 >= history.len();
+                    div()
+                        .flex_none()
+                        .w(px(7.))
+                        .h(px(h))
+                        .rounded_t(px(1.))
+                        .bg(if recent { navy() } else { rule() })
+                })
+                .collect()
+        };
+        let chart = card_pad()
+            .w_full()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(label_section("CPU · ÚLTIMOS 30 MINUTOS"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().w(px(8.)).h(px(8.)).rounded(px(1.)).bg(rule()))
+                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("media {avg:.0} %")))
+                            .child(div().w(px(8.)).h(px(8.)).rounded(px(1.)).bg(navy()))
+                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("ahora {current:.0} % · máx {max_val:.0} %"))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(3.))
+                    .h(px(52.))
+                    .w_full()
+                    .overflow_hidden()
+                    .children(bars),
+            );
+
+        // Consola en vivo (últimas 16 líneas)
+        let lines: Vec<&crate::state::LogLine> = self
+            .state
+            .log
+            .iter()
+            .filter(|l| l.instance_id == Some(id) && !l.message.starts_with("Backup") )
+            .collect();
+        let skip = lines.len().saturating_sub(16);
+        let preview_lines: Vec<Div> = lines[skip..]
+            .iter()
+            .map(|l| {
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .child(div().flex_none().font_family(MONO).text_size(px(8.)).text_color(console_dim()).child(l.stamp.clone()))
+                    .child(div().flex_none().w(px(34.)).font_family(MONO).text_size(px(8.)).text_color(level_color(l.level)).child(l.level.label()))
+                    .child(div().flex_1().font_family(MONO).text_size(px(8.)).text_color(level_color(l.level)).child(l.message.clone()))
+            })
+            .collect();
+        let console_preview = console_panel()
+            .flex_1()
+            .min_w(px(0.))
+            .h(px(360.))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_none()
+                    .h(px(28.))
+                    .px(px(12.))
+                    .bg(console_head())
+                    .border_b_1()
+                    .border_color(console_rule())
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(console_info()).child("● consola en vivo"))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(console_dim()).child(format!("últimas {}", preview_lines.len()))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .flex_1()
+                    .min_h(px(0.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .overflow_hidden()
+                    .when(preview_lines.is_empty(), |d| {
+                        d.child(div().font_family(MONO).text_size(px(8.5)).text_color(console_dim()).child("Sin salida. Enciende la instancia para ver su consola aquí."))
+                    })
+                    .children(preview_lines),
+            );
+
+        // Columna derecha
+        let java_path = self.state.java_for(inst);
+        let java_name = Path::new(&java_path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or(java_path.clone());
+        let plugin_count = jars::list_jars(&jars::plugins_dir(&dir), &self.state.board.settings.disable_suffix_plugin)
+            .map(|v| v.len())
+            .unwrap_or(0);
+        let mut plugin_line = format!("{plugin_count} activos");
+        if inst.state == State::Crashed {
+            plugin_line = format!("{plugin_count} · revisa la caída");
+        }
+        let info_rows = vec![
+            kv_row("Dirección", format!("127.0.0.1:{}", inst.port)),
+            kv_row("Java", java_name),
+            kv_row("Jar", if inst.jar.is_empty() { "descargando…".to_string() } else { inst.jar.clone() }),
+            kv_row("Plugins", plugin_line),
+            kv_row("Carpeta", inst.dir.clone()),
+        ];
+        let info_card = card_pad()
+            .w(px(260.))
+            .flex_none()
+            .gap_2()
+            .child(label_section("INFORMACIÓN"))
+            .children(info_rows);
+
+        let player_rows: Vec<Div> = players
+            .iter()
+            .map(|(name, joined)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py(px(3.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w(px(20.))
+                            .h(px(20.))
+                            .rounded(px(4.))
+                            .bg(ok_bg())
+                            .font_family(MONO)
+                            .text_size(px(8.))
+                            .text_color(navy())
+                            .child(name.chars().next().unwrap_or('?').to_uppercase().to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .gap(px(1.))
+                            .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(name.clone()))
+                            .child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(px(7.5))
+                                    .text_color(mute())
+                                    .child(format!("conectado {} · ping —", crate::state::stamp_for(*joined))),
+                            ),
+                    )
+            })
+            .collect();
+        let players_card = card_pad()
+            .w(px(260.))
+            .flex_none()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(label_section(format!("JUGADORES · {}", players.len())))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("se detectan en la consola")),
+            )
+            .when(player_rows.is_empty(), |d| {
+                d.child(div().py(px(4.)).text_size(px(9.)).text_color(mute()).child("Ningún jugador conectado."))
+            })
+            .children(player_rows);
+
+        let recent_events: Vec<&crate::state::Event> = self
+            .state
+            .events
+            .iter()
+            .filter(|e| e.instance_id == Some(id))
+            .take(4)
+            .collect();
+        let event_rows: Vec<Div> = recent_events
+            .iter()
+            .map(|ev| {
+                let color = match crate::state::level_for_kind(&ev.kind) {
+                    mc::Level::Error => red(),
+                    mc::Level::Warn => rgb(0x9A6A12),
+                    _ => navy(),
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py(px(2.))
+                    .child(div().font_family(MONO).text_size(px(7.5)).text_color(mute()).w(px(32.)).child(crate::state::stamp_for(ev.at)))
+                    .child(dot(color))
+                    .child(div().text_size(px(9.)).text_color(ink_soft()).flex_1().child(ev.message.clone()))
+            })
+            .collect();
+        let activity_card = card_pad()
+            .w(px(260.))
+            .flex_none()
+            .gap_1()
+            .child(label_section("ACTIVIDAD"))
+            .when(event_rows.is_empty(), |d| {
+                d.child(div().py(px(4.)).text_size(px(9.)).text_color(mute()).child("Sin eventos para esta instancia."))
+            })
+            .children(event_rows);
+
+        let side = div().flex().flex_col().gap_3().w(px(260.)).flex_none().child(info_card).child(players_card).child(activity_card);
+        let _ = cx;
+        div()
+            .id("inst-summary-scroll")
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_y_scroll()
+            .child(metrics)
+            .child(chart)
+            .child(div().flex().flex_row().gap_3().w_full().items_start().child(console_preview).child(side))
+            .into_any_element()
+    }
+
+    // -----------------------------------------------------------------
+    // Consola
+    // -----------------------------------------------------------------
+
+    fn console_input_box(&self, cx: &mut Context<Self>) -> AnyElement {
+        let focused = self.focus_field(&Field::ConsoleInput);
+        let value = self.text(&Field::ConsoleInput);
+        let empty = value.is_empty();
+        div()
+            .id("inst-console-input")
+            .flex()
+            .items_center()
+            .gap_2()
+            .flex_1()
+            .h(px(28.))
+            .px(px(10.))
+            .rounded(px(3.))
+            .bg(console_head())
+            .border_1()
+            .border_color(if focused { gpui::rgb(0x4F7BA6) } else { console_rule() })
+            .font_family(MONO)
+            .text_size(px(9.))
+            .text_color(if empty { console_dim() } else { console_ink() })
+            .cursor_text()
+            .child(if empty { "escribe un comando…".to_string() } else { value })
+            .child(div().w(px(1.)).h(px(12.)).bg(if focused { console_ink() } else { rgba(0x00000000) }))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.focus_input(Field::ConsoleInput, window, cx);
+            }))
+            .into_any_element()
+    }
+
+    fn instance_console_view(&mut self, inst: &model::Instance, cx: &mut Context<Self>) -> AnyElement {
+        let id = inst.id;
+        let lines: Vec<&crate::state::LogLine> = self.state.log.iter().filter(|l| l.instance_id == Some(id)).collect();
+        let start = lines.len().saturating_sub(600);
+        let line_els: Vec<Div> = lines[start..]
+            .iter()
+            .map(|l| {
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .child(div().flex_none().font_family(MONO).text_size(px(8.)).text_color(console_dim()).child(l.stamp.clone()))
+                    .child(div().flex_none().w(px(38.)).font_family(MONO).text_size(px(8.)).text_color(level_color(l.level)).child(l.level.label()))
+                    .child(div().flex_1().font_family(MONO).text_size(px(8.5)).text_color(level_color(l.level)).child(l.message.clone()))
+            })
+            .collect();
+        let running = self.state.running.contains_key(&id);
+        let state_text = if running { "EN VIVO".to_string() } else { inst.state.label().to_uppercase() };
+        let input_box = self.console_input_box(cx);
+        console_panel()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_none()
+                    .h(px(30.))
+                    .px(px(12.))
+                    .bg(console_head())
+                    .border_b_1()
+                    .border_color(console_rule())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().w(px(6.)).h(px(6.)).rounded(px(3.)).bg(if running { console_ok() } else { console_dim() }))
+                            .child(div().font_family(MONO).text_size(px(8.5)).text_color(console_ink()).child(inst.name.clone()))
+                            .child(div().font_family(MONO).text_size(px(8.)).text_color(console_dim()).child(format!(
+                                "{} · :{} · {state_text}",
+                                kind_version(inst).to_uppercase(),
+                                inst.port
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().font_family(MONO).text_size(px(8.)).text_color(console_dim()).child(format!("{} líneas", lines.len())))
+                            .child(
+                                div()
+                                    .id("inst-console-clear")
+                                    .px(px(6.))
+                                    .py(px(2.))
+                                    .rounded(px(3.))
+                                    .font_family(MONO)
+                                    .text_size(px(8.))
+                                    .text_color(console_info())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(console_rule()))
+                                    .child("limpiar")
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                        this.state.clear_console(id);
+                                        this.state.toast_ok("Consola limpiada en memoria (los eventos siguen en SQLite).");
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .id("inst-console-scroll")
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .flex_1()
+                    .min_h(px(0.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.console_scroll)
+                    .when(line_els.is_empty(), |d| {
+                        d.child(div().font_family(MONO).text_size(px(8.5)).text_color(console_dim()).child(
+                            if running {
+                                "Proceso lanzado. Esperando salida del servidor…"
+                            } else {
+                                "Sin salida todavía. Pulsa «Iniciar» para lanzar el servidor; aquí verás su consola y podrás enviar comandos."
+                            },
+                        ))
+                    })
+                    .children(line_els),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_none()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .bg(console_bg())
+                    .border_t_1()
+                    .border_color(console_rule())
+                    .child(div().font_family(MONO).text_size(px(9.)).text_color(console_dim()).child(">"))
+                    .child(input_box)
+                    .child(
+                        div()
+                            .id("inst-console-send")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(px(28.))
+                            .px(px(12.))
+                            .rounded(px(3.))
+                            .bg(navy())
+                            .text_color(paper3())
+                            .font_family(MONO)
+                            .text_size(px(8.5))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(0x183B5A)))
+                            .child("Enviar ↵")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send_console_input(window, cx))),
+                    )
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(console_dim()).child("se escribe en la entrada estándar del proceso")),
+            )
+            .into_any_element()
+    }
+
+    // -----------------------------------------------------------------
+    // Archivos
+    // -----------------------------------------------------------------
+
+    fn instance_files_view(&mut self, inst: &model::Instance, cx: &mut Context<Self>) -> AnyElement {
+        let id = inst.id;
+        let root = self.state.root.clone().unwrap_or_default();
+        let base = ops::resolve_dir(&root, &inst.dir);
+        let base = fs::canonicalize(&base).unwrap_or(base);
+        let rel = self.files_rel.clone();
+        let dir = if rel.is_empty() { base.clone() } else { base.join(rel.replace('/', "\\")).join(rel.split('/').next().filter(|_| cfg!(not(windows))).unwrap_or("")) };
+        let dir = if rel.is_empty() {
+            base.clone()
+        } else {
+            #[cfg(windows)]
+            {
+                base.join(rel.replace('/', "\\"))
+            }
+            #[cfg(not(windows))]
+            {
+                base.join(&rel)
+            }
+        };
+        let filter = self.text(&Field::FilesFilter).to_lowercase();
+
+        let mut entries: Vec<(String, bool, u64, String)> = Vec::new();
+        let mut total_size = 0u64;
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let Ok(meta) = entry.metadata() else { continue };
+                let is_dir = meta.is_dir();
+                let size = if is_dir { 0 } else { meta.len() };
+                if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
+                    continue;
+                }
+                total_size += size;
+                entries.push((name, is_dir, size, modified_label(&meta)));
+            }
+        }
+        entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
+        let count = entries.len();
+
+        // Migas de pan
+        let mut crumbs: Vec<AnyElement> = vec![div()
+            .id("crumb-root")
+            .px(px(6.))
+            .py(px(2.))
+            .rounded(px(3.))
+            .font_family(MONO)
+            .text_size(px(9.))
+            .text_color(navy())
+            .cursor_pointer()
+            .hover(|s| s.bg(paper2()))
+            .child(inst.name.clone())
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                this.files_rel.clear();
+                cx.notify();
+            }))
+            .into_any_element()];
+        let parts: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
+        let base_for_crumb = base.clone();
+        for (i, part) in parts.iter().enumerate() {
+            let upto = parts[..=i].join("/");
+            let seg = part.to_string();
+            crumbs.push(div().font_family(MONO).text_size(px(9.)).text_color(rule()).child("›").into_any_element());
+            crumbs.push(
+                div()
+                    .id(SharedString::from(format!("crumb-{i}")))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .rounded(px(3.))
+                    .font_family(MONO)
+                    .text_size(px(9.))
+                    .text_color(if i + 1 == parts.len() { ink() } else { navy() })
+                    .cursor_pointer()
+                    .hover(|s| s.bg(paper2()))
+                    .child(seg)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.files_rel = upto.clone();
+                        this.set_text(Field::FilesFilter, "");
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let _ = base_for_crumb;
+
+        let rows: Vec<AnyElement> = entries
+            .iter()
+            .map(|(name, is_dir, size, modified)| {
+                let name_c = name.clone();
+                let name_owned = name.clone();
+                let path = dir.join(name);
+                let path_open = path.clone();
+                let path_open_row = path_open.clone();
+                let path_rename = path.clone();
+                let path_delete = path.clone();
+                let dir_for_enter = path.clone();
+                let is_dir = *is_dir;
+                let size_text = if is_dir { "—".to_string() } else { format_bytes(*size) };
+                let icon = file_icon(name, is_dir);
+                div()
+                    .id(SharedString::from(format!("file-row-{name}")))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .cursor_pointer()
+                    .hover(|s| s.bg(paper2()))
+                    .child(div().w(px(16.)).font_family(MONO).text_size(px(9.5)).text_color(if is_dir { navy() } else { mute() }).child(icon))
+                    .child(div().flex_1().min_w(px(0.)).text_size(px(10.)).text_color(if is_dir { navy() } else { ink() }).when(is_dir, |d| d.font_weight(FontWeight::SEMIBOLD)).child(name.clone()))
+                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).w(px(80.)).child(size_text))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).w(px(100.)).child(modified.clone()))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("file-open-{name}")))
+                            .px(px(7.))
+                            .py(px(2.))
+                            .rounded(px(3.))
+                            .font_family(MONO)
+                            .text_size(px(8.))
+                            .text_color(navy())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(paper3()))
+                            .child("abrir")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                if is_dir {
+                                    this.enter_rel(&name_owned, cx);
+                                } else {
+                                    open_with_os(&path_open, false);
+                                    this.state.toast_ok(format!("Abriendo {name_owned} con la aplicación del sistema…"));
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("file-rename-{name}")))
+                            .px(px(7.))
+                            .py(px(2.))
+                            .rounded(px(3.))
+                            .font_family(MONO)
+                            .text_size(px(8.))
+                            .text_color(mute())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(paper3()))
+                            .child("renombrar")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                let target = path_rename.clone();
+                                let current = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                this.set_text(Field::ModalInput, current);
+                                let hint = "Escribe el nuevo nombre del archivo o carpeta.".to_string();
+                                this.open_modal(
+                                    Modal::Prompt {
+                                        title: "Renombrar".into(),
+                                        hint,
+                                        action: PromptAction::RenameFile { instance_id: id, path: target.clone() },
+                                    },
+                                    window,
+                                    cx,
+                                );
+                                this.focus_field = Some(Field::ModalInput);
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("file-delete-{name}")))
+                            .px(px(7.))
+                            .py(px(2.))
+                            .rounded(px(3.))
+                            .font_family(MONO)
+                            .text_size(px(8.))
+                            .text_color(red())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(err_bg()))
+                            .child("borrar")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_modal(
+                                    Modal::ConfirmDeleteFile {
+                                        instance_id: id,
+                                        path: path_delete.clone(),
+                                        is_dir,
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        if is_dir {
+                            this.enter_rel(&name_c, cx);
+                        } else {
+                            open_with_os(&path_open_row, false);
+                            cx.notify();
+                        }
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let dir_new_file = dir.clone();
+        let dir_new_folder = dir.clone();
+        let dir_upload = dir.clone();
+        let filter_input = self.render_input(Field::FilesFilter, "Filtrar por nombre…", 200., false, cx);
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .w_full()
+            .child(div().flex().items_center().flex_wrap().gap_1().flex_1().children(crumbs))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(filter_input)
+                    .child(btn_secondary(
+                        "files-new-file",
+                        "+ Archivo",
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.set_text(Field::ModalInput, "");
+                            let dir_now = dir_new_file.clone();
+                            let hint = "Nombre del archivo nuevo (por ejemplo notas.txt).".to_string();
+                            this.open_modal(
+                                Modal::Prompt {
+                                    title: "Nuevo archivo".into(),
+                                    hint,
+                                    action: PromptAction::NewFile { instance_id: id, dir: dir_now },
+                                },
+                                window,
+                                cx,
+                            );
+                        }),
+                    ))
+                    .child(btn_secondary(
+                        "files-new-folder",
+                        "+ Carpeta",
+                        cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.set_text(Field::ModalInput, "");
+                            let dir_now = dir_new_folder.clone();
+                            let hint = "Nombre de la carpeta nueva.".to_string();
+                            this.open_modal(
+                                Modal::Prompt {
+                                    title: "Nueva carpeta".into(),
+                                    hint,
+                                    action: PromptAction::NewFolder { instance_id: id, dir: dir_now },
+                                },
+                                window,
+                                cx,
+                            );
+                        }),
+                    ))
+                    .child(btn_secondary(
+                        "files-upload",
+                        "⇧ Subir archivo",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            let Some(file) = rfd::FileDialog::new().set_title("Subir archivo a la instancia").pick_file() else {
+                                return;
+                            };
+                            let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                                return;
+                            };
+                            let dest_dir = dir_upload.clone();
+                            match fs::copy(&file, dest_dir.join(&name)) {
+                                Ok(_) => {
+                                    this.state.log_event(Some(id), "info", &format!("Archivo subido: {name}"));
+                                    this.state.toast_ok(format!("Subido: {name}"));
+                                }
+                                Err(e) => this.state.toast_err(format!("No se pudo subir: {e}")),
+                            }
+                            cx.notify();
+                        }),
+                    )),
+            );
+
+        card()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_hidden()
+            .child(div().flex().items_center().flex_none().px(px(10.)).pt(px(8.)).pb(px(6.)).child(toolbar))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_none()
+                    .px(px(12.))
+                    .py(px(4.))
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .font_family(MONO)
+                    .text_size(px(8.))
+                    .text_color(mute())
+                    .child(div().w(px(16.)).child(""))
+                    .child(div().flex_1().child("NOMBRE"))
+                    .child(div().w(px(80.)).child("TAMAÑO"))
+                    .child(div().w(px(100.)).child("MODIFICADO"))
+                    .child(div().w(px(170.)).child("ACCIONES")),
+            )
+            .child(
+                div()
+                    .id("files-list")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .when(rows.is_empty(), |d| {
+                        d.child(div().p(px(18.)).text_size(px(9.5)).text_color(mute()).child(if filter.is_empty() {
+                            "Esta carpeta está vacía."
+                        } else {
+                            "Ningún archivo coincide con el filtro."
+                        }))
+                    })
+                    .children(rows),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_none()
+                    .px(px(12.))
+                    .py(px(6.))
+                    .border_t_1()
+                    .border_color(rule_soft())
+                    .bg(paper2())
+                    .font_family(MONO)
+                    .text_size(px(8.))
+                    .text_color(mute())
+                    .child(format!("{count} elementos · {}", format_bytes(total_size)))
+                    .child("los .jar también se pueden copiar desde la vista Plugins"),
+            )
+            .into_any_element()
+    }
+
+    fn enter_rel(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.files_rel.is_empty() {
+            self.files_rel = name.to_string();
+        } else {
+            self.files_rel = format!("{}/{}", self.files_rel, name);
+        }
+        self.set_text(Field::FilesFilter, "");
+        cx.notify();
+    }
+
+    fn current_files_dir(&self, fallback: PathBuf) -> PathBuf {
+        let _ = fallback;
+        fallback
+    }
+
+    // -----------------------------------------------------------------
+    // Plugins
+    // -----------------------------------------------------------------
+
+    fn instance_plugins_view(&mut self, inst: &model::Instance, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let _ = window;
+        let id = inst.id;
+        let root = self.state.root.clone().unwrap_or_default();
+        let dir = jars::plugins_dir(&ops::resolve_dir(&root, &inst.dir));
+        let suffix = self.state.board.settings.disable_suffix_plugin.clone();
+        let jars_list = jars::list_jars(&dir, &suffix).unwrap_or_default();
+        let active_n = jars_list.iter().filter(|j| j.active).count();
+        let total_n = jars_list.len();
+        let running = self.state.running.contains_key(&id);
+        let dir_for_upload = dir.clone();
+
+        let rows: Vec<AnyElement> = jars_list
+            .iter()
+            .map(|jar| {
+                let path = jar.path.clone();
+                let active = jar.active;
+                let name = jar.name.clone();
+                let name_toggle = name.clone();
+                let name_reload = name.clone();
+                let file_name = jar.file_name.clone();
+                let size = format_bytes(jar.size);
+                let empty = jar.size == 0;
+                let path_reload = jar.path.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .child(dot(if active { navy() } else { rule() }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(div().font_family(MONO).text_size(px(9.5)).text_color(ink()).child(name))
+                            .child(div().font_family(MONO).text_size(px(7.5)).text_color(mute()).child(format!("{file_name} · {size}"))),
+                    )
+                    .child(
+                        pill(
+                            if active { "ACTIVO" } else { "DESACTIVADO" },
+                            if active { ok_bg() } else { warn_bg() },
+                            if active { navy() } else { mute() },
+                        ),
+                    )
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(px(8.))
+                            .text_color(mute())
+                            .w(px(110.))
+                            .child(if running { "en marcha · recarga" } else { "se aplica al arrancar" }),
+                    )
+                    .when(empty, |d| d.child(pill("AVISO · VACÍO", err_bg(), red())))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("plugin-toggle-{}", jar.file_name)))
+                            .flex()
+                            .items_center()
+                            .w(px(38.))
+                            .h(px(20.))
+                            .rounded(px(10.))
+                            .bg(if active { navy() } else { rule_soft() })
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .w(px(14.))
+                                    .h(px(14.))
+                                    .rounded(px(7.))
+                                    .bg(paper3())
+                                    .ml(if active { px(21.) } else { px(3.) }),
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                match jars::toggle(&path, &this.state.board.settings.disable_suffix_plugin) {
+                                    Ok(new_path) => {
+                                        let new_name = new_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                                        this.state.log_event(Some(id), "info", &format!("Plugin alternado: {new_name}"));
+                                        this.state.toast_ok(format!("{name_toggle} {}", if active { "desactivado (.jar.{} )" } else { "activado" }).replace(" )", ")"));
+                                    }
+                                    Err(e) => this.state.toast_err(format!("No se pudo renombrar: {e}")),
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("plugin-reload-{}", jar.file_name)))
+                            .px(px(7.))
+                            .py(px(2.))
+                            .rounded(px(3.))
+                            .font_family(MONO)
+                            .text_size(px(8.))
+                            .text_color(if running { navy() } else { mute() })
+                            .cursor_pointer()
+                            .hover(|s| s.bg(paper2()))
+                            .child("recargar")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                let _ = &path_reload;
+                                match this.state.send_command(id, "reload confirm") {
+                                    Ok(()) => this.state.toast_ok(format!("Recarga en caliente enviada para {name_reload}")),
+                                    Err(_) => this.state.toast_err("Arranca la instancia para recargar en caliente."),
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        let upload = move |this: &mut CubeDeck, _: &ClickEvent, _window: &mut Window, cx: &mut Context<CubeDeck>| {
+            let Some(file) = rfd::FileDialog::new()
+                .set_title("Subir plugin (.jar)")
+                .add_filter("Plugin", &["jar"])
+                .pick_file()
+            else {
+                return;
+            };
+            let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                return;
+            };
+            if let Err(e) = fs::create_dir_all(&dir_for_upload) {
+                this.state.toast_err(format!("No se pudo crear la carpeta plugins: {e}"));
+            } else {
+                match fs::copy(&file, dir_for_upload.join(&name)) {
+                    Ok(_) => {
+                        this.state.log_event(Some(id), "info", &format!("Plugin subido: {name}"));
+                        this.state.toast_ok(format!("Plugin subido: {name}"));
+                    }
+                    Err(e) => this.state.toast_err(format!("No se pudo copiar el plugin: {e}")),
+                }
+            }
+            cx.notify();
+        };
+
+        let dir_for_open = dir.clone();
+        let dir_for_reload = dir.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(eyebrow(format!("PLUGINS DE {} · {active_n} / {total_n} ACTIVOS", inst.name.to_uppercase()), navy()))
+                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(dir.to_string_lossy().to_string())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(btn_primary("plugins-upload", "⇧ Subir .jar", cx.listener(upload)))
+                            .child(btn_secondary(
+                                "plugins-reload-all",
+                                "↻ Recargar todos",
+                                cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    match this.state.send_command(id, "reload confirm") {
+                                        Ok(()) => this.state.toast_ok("Recargando todos los plugins (reload confirm)…"),
+                                        Err(_) => this.state.toast_err("Arranca la instancia para recargar plugins."),
+                                    }
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(btn_secondary(
+                                "plugins-open-folder",
+                                "▭ Abrir carpeta",
+                                cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    if let Err(e) = fs::create_dir_all(&dir_for_open) {
+                                        this.state.toast_err(format!("No se pudo abrir: {e}"));
+                                    } else {
+                                        open_with_os(&dir_for_open, true);
+                                    }
+                                    cx.notify();
+                                }),
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(rule())
+                    .bg(paper2())
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(px(8.5))
+                            .text_color(ink_soft())
+                            .child("ZONA DE ARRASTRE · suelta un .jar o pulsa «Subir .jar»: se copia a /plugins y se valida su tamaño"),
+                    )
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("alternar = .jar ↔ .jar.<sufijo>")),
+            )
+            .child(
+                card()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .overflow_hidden()
+                    .when(rows.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .p(px(18.))
+                                .text_size(px(10.))
+                                .text_color(mute())
+                                .child("No hay plugins en esta instancia. Sube un .jar para empezar; se guardará en la carpeta plugins de la instancia."),
+                        )
+                    })
+                    .child(div().id("plugins-list").flex().flex_col().overflow_y_scroll().children(rows))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(12.))
+                            .py(px(6.))
+                            .border_t_1()
+                            .border_color(rule_soft())
+                            .bg(paper2())
+                            .font_family(MONO)
+                            .text_size(px(8.))
+                            .text_color(mute())
+                            .child(format!("{active_n} activos sobre {total_n} · sufijo actual «.jar.{suffix}»"))
+                            .child("hot-reload: se intenta «reload confirm»; los que no lo admiten requieren reinicio"),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    // -----------------------------------------------------------------
+    // Backups
+    // -----------------------------------------------------------------
+
+    fn instance_backups_view(&mut self, inst: &model::Instance, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let _ = window;
+        let id = inst.id;
+        let root = self.state.root.clone().unwrap_or_default();
+        let backup_dir = ops::instance_backup_dir(&root, &inst.name);
+        let backups = ops::list_backups(&backup_dir);
+        let total_size: u64 = backups.iter().map(|b| b.size).sum();
+        let dir_size = ops::dir_size(&ops::resolve_dir(&root, &inst.dir));
+
+        let rows: Vec<AnyElement> = backups
+            .iter()
+            .map(|b| {
+                let path_restore = b.path.clone();
+                let path_delete = b.path.clone();
+                let name = b.name.clone();
+                let name_restore = name.clone();
+                let name_delete = name.clone();
+                let id_restore = name.clone();
+                let size = format_bytes(b.size);
+                let kind = b.kind.clone();
+                let modified = b.modified.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(7.))
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .child(div().flex_none().font_family(MONO).text_size(px(9.)).text_color(ink()).flex_1().min_w(px(0.)).child(name.clone()))
+                    .child(chip(kind.clone()))
+                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).w(px(70.)).child(size))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).w(px(110.)).child(modified))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("backup-restore-{id_restore}")))
+                            .px(px(8.))
+                            .py(px(3.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(rule())
+                            .bg(paper3())
+                            .font_family(MONO)
+                            .text_size(px(8.))
+                            .text_color(ink())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(paper2()))
+                            .child("Restaurar")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_modal(
+                                    Modal::ConfirmRestore {
+                                        instance_id: id,
+                                        zip: path_restore.clone(),
+                                        name: name_restore.clone(),
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("backup-delete-{name}")))
+                            .px(px(6.))
+                            .py(px(3.))
+                            .rounded(px(3.))
+                            .font_family(MONO)
+                            .text_size(px(8.))
+                            .text_color(red())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(err_bg()))
+                            .child("Borrar")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                match ops::delete_backup(&path_delete) {
+                                    Ok(()) => {
+                                        this.state.log_event(Some(id), "info", &format!("Backup borrado: {name_delete}"));
+                                        this.state.toast_ok("Backup borrado");
+                                    }
+                                    Err(e) => this.state.toast_err(e),
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        let table = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .flex_1()
+            .min_w(px(0.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(eyebrow(format!("BACKUPS DE {} · {}", inst.name.to_uppercase(), backups.len()), navy()))
+                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("zip con todo el contenido de la carpeta de la instancia")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(btn_primary(
+                                "backup-create",
+                                "+ Crear backup ahora",
+                                cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.state.spawn_backup(id, "manual");
+                                    this.state.toast_ok("Creando backup en segundo plano…");
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(btn_secondary(
+                                "backup-program",
+                                "◷ Programar copias",
+                                cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                    this.inst_sub = InstSub::Programaciones;
+                                    cx.notify();
+                                }),
+                            )),
+                    ),
+            )
+            .child(
+                card()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .w_full()
+                    .overflow_hidden()
+                    .when(rows.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .p(px(18.))
+                                .text_size(px(10.))
+                                .text_color(mute())
+                                .child("Todavía no hay backups. Crea uno manual o programa copias automáticas en Programaciones."),
+                        )
+                    })
+                    .child(div().id("backup-list").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().children(rows)),
+            );
+
+        let side = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w(px(250.))
+            .flex_none()
+            .child(
+                card_pad()
+                    .gap_2()
+                    .child(label_section("ESPACIO"))
+                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(19.)).text_color(navy()).child(format_bytes(total_size)))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("en {} backups · instancia {}", backups.len(), format_bytes(dir_size))))
+                    .child(hrule_soft())
+                    .child(label_section("POLÍTICA"))
+                    .child(div().text_size(px(9.5)).text_color(ink_soft()).child("Los backups se guardan en backups/<instancia>/ como zip. El origen se marca como manual o auto."))
+                    .child(div().text_size(px(9.5)).text_color(ink_soft()).child("Se recomienda detener la instancia antes de restaurar o desplegar. La restauración sustituye todo el contenido actual.")),
+            )
+            .child(
+                card_pad()
+                    .gap_1()
+                    .child(label_section("RETENCIÓN"))
+                    .child(div().text_size(px(9.5)).text_color(mute()).child("Se conservan todas las copias hasta que las borres manualmente. Programa backups periódicos en Programaciones para no depender de copias manuales.")),
+            );
+
+        div()
+            .flex()
+            .flex_row()
+            .gap_3()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .child(table)
+            .child(side)
+            .into_any_element()
+    }
+
+    // -----------------------------------------------------------------
+    // Programaciones
+    // -----------------------------------------------------------------
+
+    fn instance_schedules_view(&mut self, inst: &model::Instance, cx: &mut Context<Self>) -> AnyElement {
+        let id = inst.id;
+        let now = Local::now();
+        let suffix = self.state.board.settings.disable_suffix_plugin.clone();
+        let _ = suffix;
+        let hour_input = self.render_input(Field::ScheduleHour, "04", 52., true, cx);
+        let minute_input = self.render_input(Field::ScheduleMinute, "00", 52., true, cx);
+        let kind = self.schedule_kind;
+        let days = self.schedule_days;
+
+        let day_buttons: Vec<AnyElement> = ["L", "M", "X", "J", "V", "S", "D"]
+            .iter()
+            .enumerate()
+            .map(|(i, d)| {
+                let on = days[i];
+                div()
+                    .id(SharedString::from(format!("sched-day-{i}")))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(24.))
+                    .h(px(24.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if on { navy() } else { rule_soft() })
+                    .bg(if on { navy() } else { paper3() })
+                    .text_color(if on { paper3() } else { mute() })
+                    .font_family(MONO)
+                    .text_size(px(8.5))
+                    .cursor_pointer()
+                    .child(*d)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.schedule_days[i] = !this.schedule_days[i];
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let form = card_pad()
+            .w_full()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(label_section("NUEVA TAREA PROGRAMADA"))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("hora local · se ejecuta una vez por minuto")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("sched-kind-backup")
+                            .px(px(9.))
+                            .py(px(5.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if kind == ScheduleKind::Backup { navy() } else { rule_soft() })
+                            .bg(if kind == ScheduleKind::Backup { ok_bg() } else { paper3() })
+                            .text_size(px(9.5))
+                            .text_color(if kind == ScheduleKind::Backup { navy() } else { ink_soft() })
+                            .cursor_pointer()
+                            .child("◈ Backup")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.schedule_kind = ScheduleKind::Backup;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("sched-kind-restart")
+                            .px(px(9.))
+                            .py(px(5.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if kind == ScheduleKind::Restart { navy() } else { rule_soft() })
+                            .bg(if kind == ScheduleKind::Restart { ok_bg() } else { paper3() })
+                            .text_size(px(9.5))
+                            .text_color(if kind == ScheduleKind::Restart { navy() } else { ink_soft() })
+                            .cursor_pointer()
+                            .child("↻ Reinicio")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                this.schedule_kind = ScheduleKind::Restart;
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().w(px(1.)).h(px(20.)).bg(rule_soft()))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("HORA"))
+                    .child(hour_input)
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(rule()).child(":"))
+                    .child(minute_input)
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("DÍAS"))
+                    .children(day_buttons)
+                    .child(div().flex_1())
+                    .child(btn_primary(
+                        "sched-add",
+                        "＋ Añadir tarea",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            let hour = this.text(&Field::ScheduleHour).trim().parse::<u8>().ok().filter(|h| *h < 24);
+                            let minute = this.text(&Field::ScheduleMinute).trim().parse::<u8>().ok().filter(|m| *m < 60);
+                            let selected: Vec<u8> = this
+                                .schedule_days
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, on)| **on)
+                                .map(|(i, _)| i as u8)
+                                .collect();
+                            match (hour, minute) {
+                                (None, _) => this.schedule_error = Some("La hora debe ser un número entre 0 y 23.".into()),
+                                (_, None) => this.schedule_error = Some("Los minutos deben ser un número entre 0 y 59.".into()),
+                                (Some(_), Some(_)) if selected.is_empty() => {
+                                    this.schedule_error = Some("Elige al menos un día de la semana.".into())
+                                }
+                                (Some(h), Some(m)) => {
+                                    let days = if selected.len() == 7 { Vec::new() } else { selected };
+                                    let kind = this.schedule_kind;
+                                    this.state.add_schedule(id, kind, h, m, days);
+                                    this.schedule_error = None;
+                                    this.state.toast_ok("Tarea programada añadida");
+                                }
+                            }
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .when(self.schedule_error.is_some(), |d| {
+                d.child(div().text_size(px(9.5)).text_color(red()).child(self.schedule_error.clone().unwrap_or_default()))
+            });
+
+        let mine: Vec<schedule::Schedule> = self
+            .state
+            .schedules
+            .iter()
+            .filter(|s| s.instance_id == id)
+            .cloned()
+            .collect();
+        let rows: Vec<Div> = mine
+            .iter()
+            .map(|s| {
+                let sid = s.id;
+                let enabled = s.enabled;
+                let next = schedule::next_run(s, now);
+                let countdown = schedule::countdown(next, now);
+                let label = s.schedule_label();
+                let kind = s.kind;
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .child(pill(kind.label().to_uppercase(), if kind == ScheduleKind::Backup { ok_bg() } else { warn_bg() }, navy()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .flex_1()
+                            .child(div().font_family(MONO).text_size(px(9.5)).text_color(ink()).child(label))
+                            .child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(px(8.))
+                                    .text_color(mute())
+                                    .child(format!("próxima: {} · {countdown}", next.format("%a %d %b %H:%M"))),
+                            ),
+                    )
+                    .child(pill(if enabled { "ACTIVA" } else { "PAUSADA" }, if enabled { ok_bg() } else { warn_bg() }, if enabled { navy() } else { mute() }))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("sched-toggle-{sid}")))
+                            .flex()
+                            .items_center()
+                            .w(px(38.))
+                            .h(px(20.))
+                            .rounded(px(10.))
+                            .bg(if enabled { navy() } else { rule_soft() })
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .w(px(14.))
+                                    .h(px(14.))
+                                    .rounded(px(7.))
+                                    .bg(paper3())
+                                    .ml(if enabled { px(21.) } else { px(3.) }),
+                            )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.state.toggle_schedule(sid);
+                                this.state.toast_ok(if this.state.schedules.iter().any(|s| s.id == sid && s.enabled) { "Tarea activada" } else { "Tarea pausada" });
+                                cx.notify();
+                            })),
+                    )
+                    .child(btn_ghost(
+                        SharedString::from(format!("sched-run-{sid}")),
+                        "▶ Ejecutar ahora",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.state.run_schedule_now(sid);
+                            let message = if this.state.running.contains_key(&id) || kind == ScheduleKind::Backup {
+                                "Tarea lanzada"
+                            } else {
+                                "La instancia no está en marcha"
+                            };
+                            this.state.toast_ok(message);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(btn_ghost(
+                        SharedString::from(format!("sched-del-{sid}")),
+                        "Borrar",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            this.state.remove_schedule(sid);
+                            this.state.toast_ok("Tarea eliminada");
+                            cx.notify();
+                        }),
+                    ))
+            })
+            .collect();
+
+        let runs: Vec<&crate::state::Event> = self
+            .state
+            .events
+            .iter()
+            .filter(|e| e.instance_id == Some(id) && (e.kind == "backup" || e.message.to_ascii_lowercase().contains("reinicio") || e.message.to_ascii_lowercase().contains("programad")))
+            .take(8)
+            .collect();
+        let run_rows: Vec<Div> = runs
+            .iter()
+            .map(|ev| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py(px(3.))
+                    .child(div().font_family(MONO).text_size(px(7.5)).text_color(mute()).w(px(70.)).child(format!("{} {}", Local.timestamp_opt(ev.at, 0).single().map(|d| d.format("%d/%m").to_string()).unwrap_or_default(), crate::state::stamp_for(ev.at))))
+                    .child(dot(if ev.kind == "error" { red() } else { navy() }))
+                    .child(div().text_size(px(9.)).text_color(ink_soft()).flex_1().child(ev.message.clone()))
+            })
+            .collect();
+
+        div()
+            .id("sched-scroll")
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_y_scroll()
+            .child(form)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_3()
+                    .w_full()
+                    .items_start()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(eyebrow(format!("TAREAS DE {} · {}", inst.name.to_uppercase(), mine.len()), navy()))
+                            .child(
+                                card()
+                                    .w_full()
+                                    .when(rows.is_empty(), |d| {
+                                        d.child(div().p(px(18.)).text_size(px(10.)).text_color(mute()).child("Sin tareas programadas. Añade un reinicio o un backup con la hora y los días de la semana."))
+                                    })
+                                    .children(rows),
+                            ),
+                    )
+                    .child(
+                        card_pad()
+                            .w(px(260.))
+                            .flex_none()
+                            .gap_2()
+                            .child(label_section("ÚLTIMAS EJECUCIONES"))
+                            .when(run_rows.is_empty(), |d| {
+                                d.child(div().text_size(px(9.)).text_color(mute()).child("Todavía no se ha ejecutado ninguna tarea."))
+                            })
+                            .children(run_rows)
+                            .child(hrule_soft())
+                            .child(div().text_size(px(9.)).text_color(mute()).child("Nota: si hay jugadores en pruebas, el reinicio espera al momento de la tarea. Un fallo queda reflejado aquí y en Actividad.")),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    // -----------------------------------------------------------------
+    // Red
+    // -----------------------------------------------------------------
+
+    fn instance_network_view(&mut self, inst: &model::Instance, cx: &mut Context<Self>) -> AnyElement {
+        let _ = cx;
+        let id = inst.id;
+        let occupied = ops::port_in_use(inst.port);
+        let sharing: Vec<String> = self
+            .state
+            .board
+            .instances
+            .iter()
+            .filter(|o| o.id != id && o.port == inst.port)
+            .map(|o| format!("{} ({})", o.name, o.state.label()))
+            .collect();
+        let running = self.state.running.contains_key(&id);
+        let port_card = card_pad()
+            .flex_1()
+            .min_w(px(220.))
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(label_section("PUERTO DEL SERVIDOR"))
+                    .child(pill(if occupied { "OCUPADO" } else { "LIBRE" }, if occupied { err_bg() } else { ok_bg() }, if occupied { red() } else { navy() })),
+            )
+            .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(26.)).text_color(ink()).child(format!(":{}", inst.port)))
+            .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child(format!("host 127.0.0.1 · {}", if running { "proceso en marcha" } else { "proceso detenido" })));
+        let host_card = card_pad()
+            .flex_1()
+            .min_w(px(220.))
+            .gap_1()
+            .child(label_section("DIRECCIÓN LOCAL"))
+            .child(div().font_family(MONO).text_size(px(13.)).text_color(ink()).child(format!("127.0.0.1:{}", inst.port)))
+            .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child("server.properties › server-port"))
+            .child(div().text_size(px(9.5)).text_color(mute()).child("El cliente se conecta a esta dirección en red local. Si el puerto está ocupado, el servidor no podrá abrirlo."));
+        let check_card = card_pad()
+            .w(px(260.))
+            .flex_none()
+            .gap_2()
+            .child(label_section("COMPROBACIÓN"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(dot(if occupied { red() } else { navy() }))
+                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(ink_soft()).child(if occupied {
+                        "El puerto está siendo usado por otro proceso en este equipo."
+                    } else {
+                        "El puerto está libre para enlazarlo ahora mismo."
+                    })),
+            )
+            .child(btn_secondary(
+                "net-recheck",
+                "↻ Comprobar de nuevo",
+                cx.listener(|this, _: &ClickEvent, _window, cx| {
+                    let p = this.active_instance.unwrap_or(0);
+                    let busy = this.state.board.find_instance(p).map(|i| ops::port_in_use(i.port)).unwrap_or(false);
+                    this.state.toast_ok(if busy { "El puerto sigue ocupado." } else { "El puerto está libre." });
+                    cx.notify();
+                }),
+            ));
+
+        let shared_card = card_pad()
+            .w_full()
+            .gap_1()
+            .child(label_section("INSTANCIAS QUE COMPARTEN PUERTO"))
+            .when(sharing.is_empty(), |d| {
+                d.child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child("Ninguna otra instancia usa este puerto."))
+            })
+            .when(!sharing.is_empty(), |d| {
+                d.child(div().text_size(px(9.5)).text_color(red()).child(format!("⚠ Dos instancias en el mismo puerto avisan antes de arrancar: {}", sharing.join(", "))))
+            });
+
+        div()
+            .id("net-scroll")
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_y_scroll()
+            .child(div().flex().flex_row().gap_3().w_full().items_start().child(port_card).child(host_card).child(check_card))
+            .child(shared_card)
+            .into_any_element()
+    }
+
+    // -----------------------------------------------------------------
+    // Arranque
+    // -----------------------------------------------------------------
+
+    fn instance_launch_view(&mut self, inst: &model::Instance, cx: &mut Context<Self>) -> AnyElement {
+        let _ = cx;
+        let root = self.state.root.clone().unwrap_or_default();
+        let dir = ops::resolve_dir(&root, &inst.dir);
+        let java = self.state.java_for(inst);
+        let major = self.state.java_major_for_path(&java);
+        let required = ops::required_java(&inst.jar);
+        let command = self.state.startup_command(inst);
+        let eula = ops::eula_accepted(&dir);
+        let command_card = card_pad()
+            .w_full()
+            .gap_2()
+            .child(label_section("COMANDO EXACTO"))
+            .child(
+                div()
+                    .w_full()
+                    .p(px(12.))
+                    .rounded(px(4.))
+                    .bg(console_bg())
+                    .border_1()
+                    .border_color(console_rule())
+                    .font_family(MONO)
+                    .text_size(px(9.))
+                    .text_color(console_ink())
+                    .child(command),
+            )
+            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("directorio de trabajo: {}", dir.to_string_lossy())));
+        let rows = vec![
+            ("Java", java.clone()),
+            ("Java detectado", match major {
+                Some(m) => format!("Java {m}"),
+                None => "sin detectar (se usará el del PATH al lanzar)".to_string(),
+            }),
+            ("Java requerido", match required {
+                Some(r) => format!("Java {r} para {}", inst.jar),
+                None => "—".to_string(),
+            }),
+            ("Flags JVM", if inst.flags.trim().is_empty() { "(sin flags)".to_string() } else { inst.flags.clone() }),
+            ("Memoria", format!("-Xms{}M / -Xmx{}M", inst.memory_mb, inst.memory_mb)),
+            ("Jar", if inst.jar.is_empty() { "descargando…".to_string() } else { inst.jar.clone() }),
+            ("EULA", if eula { "aceptada (eula=true)".into() } else { "pendiente (eula=false)".into() }),
+            ("Directorio", dir.to_string_lossy().to_string()),
+        ];
+        let details = card_pad().w_full().gap_1().child(label_section("CONFIGURACIÓN DE ARRANQUE")).children(rows.into_iter().map(|(k, v)| kv_row(k, v)));
+        let java_home = std::env::var("JAVA_HOME").unwrap_or_else(|_| "(no definido)".into());
+        let path_java: Vec<String> = std::env::var("PATH")
+            .unwrap_or_default()
+            .split(';')
+            .filter(|p| p.to_ascii_lowercase().contains("java") || p.to_ascii_lowercase().contains("jdk"))
+            .take(4)
+            .map(|s| s.to_string())
+            .collect();
+        let env_card = card_pad()
+            .w_full()
+            .gap_2()
+            .child(label_section("VARIABLES DE ENTORNO"))
+            .child(kv_row("JAVA_HOME", java_home))
+            .when(path_java.is_empty(), |d| d.child(kv_row("PATH", "(sin entradas de Java visibles)")))
+            .children(path_java.into_iter().map(|p| kv_row("PATH · java", p)))
+            .child(kv_row("CWD del proceso", dir.to_string_lossy().to_string()))
+            .child(div().text_size(px(9.5)).text_color(mute()).child("El proceso hereda el entorno de CubeDeck. Los flags y el jar viajan como argumentos; el lector de consola usa stdout, stderr y stdin del proceso."));
+        div()
+            .id("launch-scroll")
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_y_scroll()
+            .child(command_card)
+            .child(details)
+            .child(env_card)
+            .into_any_element()
+    }
+
+    // -----------------------------------------------------------------
+    // Actividad
+    // -----------------------------------------------------------------
+
+    fn instance_activity_view(&mut self, inst: &model::Instance, cx: &mut Context<Self>) -> AnyElement {
+        let _ = cx;
+        let id = inst.id;
+        let rows: Vec<Div> = self
+            .state
+            .events
+            .iter()
+            .filter(|e| e.instance_id == Some(id))
+            .take(100)
+            .map(|ev| {
+                let level = crate::state::level_for_kind(&ev.kind);
+                let color = match level {
+                    mc::Level::Error => red(),
+                    mc::Level::Warn => rgb(0x9A6A12),
+                    _ => navy(),
+                };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .px(px(12.))
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).w(px(60.)).child(crate::state::stamp_for(ev.at)))
+                    .child(dot(color))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).w(px(56.)).child(level.label()))
+                    .child(div().text_size(px(10.)).text_color(ink_soft()).flex_1().child(ev.message.clone()))
+                    .child(chip(ev.kind.clone()))
+            })
+            .collect();
+        card()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_none()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .bg(paper2())
+                    .child(label_section(format!("ACTIVIDAD DE {} · ÚLTIMOS 100 EVENTOS", inst.name.to_uppercase())))
+                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("persistido en SQLite")),
+            )
+            .when(rows.is_empty(), |d| {
+                d.child(div().p(px(18.)).text_size(px(10.)).text_color(mute()).child("Sin eventos registrados para esta instancia."))
+            })
+            .child(div().id("inst-activity-list").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().children(rows))
+            .into_any_element()
+    }
+}
+
+trait BoardExt {
+    fn find_project_opt(&self, id: Option<i64>) -> Option<&model::Project>;
+}
+
+impl BoardExt for model::Board {
+    fn find_project_opt(&self, id: Option<i64>) -> Option<&model::Project> {
+        id.and_then(|pid| self.find_project(pid))
+    }
+}
