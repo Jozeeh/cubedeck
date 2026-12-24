@@ -762,16 +762,19 @@ impl CubeDeck {
     // Consola
     // -----------------------------------------------------------------
 
-    fn console_input_box(&self, cx: &mut Context<Self>) -> AnyElement {
-        let focused = self.focus_field(&Field::ConsoleInput);
-        let value = self.text(&Field::ConsoleInput);
+    fn console_input_box(&self, field: Field, cx: &mut Context<Self>) -> AnyElement {
+        let focused = self.focus_field(&field);
+        let value = self.text(&field);
         let empty = value.is_empty();
+        let is_secondary = field == Field::ConsoleInput2;
+        let focus_field = field.clone();
         div()
-            .id("inst-console-input")
+            .id(if is_secondary { "inst-console-input-2" } else { "inst-console-input" })
             .flex()
             .items_center()
             .gap_2()
             .flex_1()
+            .min_w(px(0.))
             .h(px(28.))
             .px(px(10.))
             .rounded(px(3.))
@@ -784,16 +787,29 @@ impl CubeDeck {
             .cursor_text()
             .child(if empty { "escribe un comando…".to_string() } else { value })
             .child(div().w(px(1.)).h(px(12.)).bg(if focused { console_ink() } else { rgba(0x00000000) }))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.focus_input(Field::ConsoleInput, window, cx);
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.focus_input(focus_field.clone(), window, cx);
             }))
             .into_any_element()
     }
 
-    fn instance_console_view(&mut self, inst: &model::Instance, cx: &mut Context<Self>) -> AnyElement {
+    fn console_panel_for(
+        &mut self,
+        inst: &model::Instance,
+        field: Field,
+        scroll_id: &'static str,
+        scroll: ScrollHandle,
+        is_secondary: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let id = inst.id;
-        let lines: Vec<&crate::state::LogLine> = self.state.log.iter().filter(|l| l.instance_id == Some(id)).collect();
-        let start = lines.len().saturating_sub(600);
+        let lines: Vec<&crate::state::LogLine> = self
+            .state
+            .log
+            .iter()
+            .filter(|l| l.instance_id == Some(id))
+            .collect();
+        let start = lines.len().saturating_sub(400);
         let line_els: Vec<Div> = lines[start..]
             .iter()
             .map(|l| {
@@ -803,17 +819,64 @@ impl CubeDeck {
                     .gap_2()
                     .child(div().flex_none().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child(l.stamp.clone()))
                     .child(div().flex_none().w(px(38.)).font_family(MONO).text_size(fs(8.)).text_color(level_color(l.level)).child(l.level.label()))
-                    .child(div().flex_1().font_family(MONO).text_size(fs(8.5)).text_color(level_color(l.level)).child(l.message.clone()))
+                    .child(div().flex_1().min_w(px(0.)).font_family(MONO).text_size(fs(8.5)).text_color(level_color(l.level)).child(l.message.clone()))
             })
             .collect();
         let running = self.state.running.contains_key(&id);
-        let state_text = if running { "EN VIVO".to_string() } else { inst.state.label().to_uppercase() };
-        let input_box = self.console_input_box(cx);
+        let state_text = if running {
+            "EN VIVO".to_string()
+        } else {
+            inst.state.label().to_uppercase()
+        };
+        let input_box = self.console_input_box(field.clone(), cx);
+        let focused_panel = self.focus_field(&field)
+            || (!is_secondary
+                && self.focus_field != Some(Field::ConsoleInput2)
+                && !self.console_split);
+        let send_button = if is_secondary {
+            div()
+                .id("inst-console-send-2")
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_none()
+                .h(px(28.))
+                .px(px(12.))
+                .rounded(px(3.))
+                .bg(navy())
+                .text_color(paper3())
+                .font_family(MONO)
+                .text_size(fs(8.5))
+                .cursor_pointer()
+                .hover(|s| s.bg(navy_hover()))
+                .child("Enviar ↵")
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send_console_input2(window, cx)))
+        } else {
+            div()
+                .id("inst-console-send")
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_none()
+                .h(px(28.))
+                .px(px(12.))
+                .rounded(px(3.))
+                .bg(navy())
+                .text_color(paper3())
+                .font_family(MONO)
+                .text_size(fs(8.5))
+                .cursor_pointer()
+                .hover(|s| s.bg(navy_hover()))
+                .child("Enviar ↵")
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send_console_input(window, cx)))
+        };
         console_panel()
             .flex_1()
+            .min_w(px(0.))
             .min_h(px(0.))
-            .w_full()
+            .h_full()
             .overflow_hidden()
+            .when(focused_panel, |d| d.border_color(gpui::rgb(0x3F648A)))
             .child(
                 div()
                     .flex()
@@ -830,7 +893,8 @@ impl CubeDeck {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().w(px(6.)).h(px(6.)).rounded(px(3.)).bg(if running { console_ok() } else { console_dim() }))
+                            .min_w(px(0.))
+                            .child(div().flex_none().w(px(6.)).h(px(6.)).rounded(px(3.)).bg(if running { console_ok() } else { console_dim() }))
                             .child(div().font_family(MONO).text_size(fs(8.5)).text_color(console_ink()).child(inst.name.clone()))
                             .child(div().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child(format!(
                                 "{} · :{} · {state_text}",
@@ -846,7 +910,7 @@ impl CubeDeck {
                             .child(div().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child(format!("{} líneas", lines.len())))
                             .child(
                                 div()
-                                    .id("inst-console-clear")
+                                    .id(if is_secondary { "inst-console-clear-2" } else { "inst-console-clear" })
                                     .px(px(6.))
                                     .py(px(2.))
                                     .rounded(px(3.))
@@ -866,7 +930,7 @@ impl CubeDeck {
             )
             .child(
                 div()
-                    .id("inst-console-scroll")
+                    .id(scroll_id)
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -875,7 +939,7 @@ impl CubeDeck {
                     .px(px(12.))
                     .py(px(8.))
                     .overflow_y_scroll()
-                    .track_scroll(&self.console_scroll)
+                    .track_scroll(&scroll)
                     .when(line_els.is_empty(), |d| {
                         d.child(div().font_family(MONO).text_size(fs(8.5)).text_color(console_dim()).child(
                             if running {
@@ -900,26 +964,148 @@ impl CubeDeck {
                     .border_color(console_rule())
                     .child(div().font_family(MONO).text_size(fs(9.)).text_color(console_dim()).child(">"))
                     .child(input_box)
+                    .child(send_button),
+            )
+            .into_any_element()
+    }
+
+    fn instance_console_view(&mut self, inst: &model::Instance, cx: &mut Context<Self>) -> AnyElement {
+        let id = inst.id;
+        let companions: Vec<(i64, String)> = {
+            let mut list: Vec<&model::Instance> = self
+                .state
+                .board
+                .instances
+                .iter()
+                .filter(|i| i.id != id)
+                .collect();
+            list.sort_by_key(|i| (u8::from(i.project != inst.project), i.name.to_lowercase()));
+            list.into_iter().map(|i| (i.id, i.name.clone())).collect()
+        };
+        if self.console_split {
+            let valid = self
+                .split_instance
+                .map(|sid| companions.iter().any(|(cid, _)| *cid == sid))
+                .unwrap_or(false);
+            if !valid {
+                self.split_instance = companions.first().map(|(cid, _)| *cid);
+            }
+            if self.split_instance.is_none() {
+                self.console_split = false;
+            }
+        }
+        let companion_chips: Vec<AnyElement> = if self.console_split {
+            companions
+                .iter()
+                .take(5)
+                .map(|(cid, cname)| {
+                    let cid = *cid;
+                    let active = self.split_instance == Some(cid);
+                    div()
+                        .id(SharedString::from(format!("console-companion-{cid}")))
+                        .flex()
+                        .items_center()
+                        .h(px(22.))
+                        .px(px(8.))
+                        .rounded(px(11.))
+                        .border_1()
+                        .border_color(if active { navy() } else { rule_soft() })
+                        .bg(if active { paper3() } else { paper() })
+                        .font_family(MONO)
+                        .text_size(fs(8.))
+                        .text_color(if active { ink() } else { mute() })
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(navy()))
+                        .child(cname.clone())
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.split_instance = Some(cid);
+                            this.split_history_idx = None;
+                            this.focus_field = Some(Field::ConsoleInput2);
+                            window.focus(&this.focus, cx);
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .flex_none()
+            .w_full()
+            .pb(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
                     .child(
                         div()
-                            .id("inst-console-send")
+                            .id("console-mode-toggle")
                             .flex()
                             .items_center()
-                            .justify_center()
-                            .h(px(28.))
-                            .px(px(12.))
-                            .rounded(px(3.))
-                            .bg(navy())
-                            .text_color(paper3())
-                            .font_family(MONO)
-                            .text_size(fs(8.5))
+                            .gap_2()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(if self.console_split { navy() } else { rule_soft() })
+                            .bg(if self.console_split { ok_bg() } else { paper3() })
+                            .text_size(fs(9.5))
+                            .text_color(if self.console_split { navy() } else { ink_soft() })
                             .cursor_pointer()
-                            .hover(|s| s.bg(navy_hover()))
-                            .child("Enviar ↵")
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send_console_input(window, cx))),
+                            .hover(|s| s.border_color(navy()))
+                            .child(if self.console_split {
+                                "◫ Vista dividida · activa"
+                            } else {
+                                "◫ Activar vista dividida"
+                            })
+                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                if !this.console_split && this.state.board.instances.len() < 2 {
+                                    this.state.toast_err("Necesitas al menos otra instancia para dividir la consola.");
+                                } else {
+                                    this.console_split = !this.console_split;
+                                    if this.console_split && this.split_instance.is_none() {
+                                        this.split_instance = this
+                                            .state
+                                            .board
+                                            .instances
+                                            .iter()
+                                            .find(|i| i.id != this.active_instance.unwrap_or(0))
+                                            .map(|i| i.id);
+                                        this.focus_field = Some(Field::ConsoleInput2);
+                                    }
+                                }
+                                cx.notify();
+                            })),
                     )
-                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child("se escribe en la entrada estándar del proceso")),
+                    .children(companion_chips),
             )
+            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("Enter envía · ↑↓ historial · clic en un panel para escribir en él"));
+
+        let mut row = div().flex().flex_row().gap_2().flex_1().min_h(px(0.)).w_full();
+        let scroll_a = self.console_scroll.clone();
+        row = row.child(self.console_panel_for(inst, Field::ConsoleInput, "inst-console-scroll", scroll_a, false, cx));
+        if self.console_split {
+            if let Some(sid) = self.split_instance {
+                if let Some(other) = self.state.board.find_instance(sid).cloned() {
+                    let scroll_b = self.console_scroll2.clone();
+                    row = row.child(self.console_panel_for(&other, Field::ConsoleInput2, "inst-console-scroll-2", scroll_b, true, cx));
+                }
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .child(toolbar)
+            .child(row)
             .into_any_element()
     }
 

@@ -223,6 +223,7 @@ pub enum Field {
     ProjectName,
     ProjectDesc,
     ConsoleInput,
+    ConsoleInput2,
     FilesFilter,
     LogFilter,
     Editor,
@@ -358,6 +359,11 @@ pub struct CubeDeck {
     pub schedule_days: [bool; 7],
     pub schedule_error: Option<String>,
     pub console_scroll: ScrollHandle,
+    pub console_split: bool,
+    pub split_instance: Option<i64>,
+    pub console_scroll2: ScrollHandle,
+    pub history_idx: Option<usize>,
+    pub split_history_idx: Option<usize>,
     pub gate_error: Option<String>,
     pub launch_for: Option<i64>,
     pub launch_online_mode: bool,
@@ -394,6 +400,7 @@ impl CubeDeck {
         inputs.insert(Field::LogFilter, InputBuf::default());
         inputs.insert(Field::Search, InputBuf::default());
         inputs.insert(Field::ConsoleInput, InputBuf::default());
+        inputs.insert(Field::ConsoleInput2, InputBuf::default());
         inputs.insert(Field::Editor, InputBuf::default());
         inputs.insert(Field::NewProjectName, InputBuf::default());
         inputs.insert(Field::NewProjectDesc, InputBuf::default());
@@ -444,6 +451,11 @@ impl CubeDeck {
             schedule_days: [true, true, true, true, true, true, true],
             schedule_error: None,
             console_scroll: ScrollHandle::new(),
+            console_split: false,
+            split_instance: None,
+            console_scroll2: ScrollHandle::new(),
+            history_idx: None,
+            split_history_idx: None,
             gate_error: None,
             launch_for: None,
             launch_online_mode: true,
@@ -461,6 +473,7 @@ impl CubeDeck {
             self.last_log_len = self.state.log.len();
             if self.state.prefs.console_autoscroll {
                 self.console_scroll.scroll_to_bottom();
+                self.console_scroll2.scroll_to_bottom();
             }
         }
         changed
@@ -540,6 +553,8 @@ impl CubeDeck {
             "right" => self.input_mut(&field).right(),
             "home" => self.input_mut(&field).home(),
             "end" => self.input_mut(&field).end(),
+            "up" if !multiline => self.recall_history(&field, true),
+            "down" if !multiline => self.recall_history(&field, false),
             "enter" => {
                 if multiline {
                     self.input_mut(&field).insert('\n');
@@ -602,6 +617,7 @@ impl CubeDeck {
             }
             Field::ModalInput => self.confirm_prompt(cx),
             Field::ConsoleInput => self.send_console_input(window, cx),
+            Field::ConsoleInput2 => self.send_console_input2(window, cx),
             Field::Search => self.open_first_search_result(cx),
             Field::ProjectName | Field::ProjectDesc
                 if self.active == Tab::Project(0) => {
@@ -967,17 +983,78 @@ impl CubeDeck {
         cx.notify();
     }
 
+    /// Recorre el historial de comandos enviados a una instancia con ↑ y ↓.
+    fn recall_history(&mut self, field: &Field, up: bool) {
+        let id = if *field == Field::ConsoleInput2 {
+            self.split_instance
+        } else if *field == Field::ConsoleInput {
+            self.console_target()
+        } else {
+            return;
+        };
+        let Some(id) = id else {
+            return;
+        };
+        let hist = self
+            .state
+            .console_history
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        if hist.is_empty() {
+            return;
+        }
+        let is_split = *field == Field::ConsoleInput2;
+        let idx = if is_split {
+            self.split_history_idx
+        } else {
+            self.history_idx
+        };
+        let next = match (up, idx) {
+            (true, None) => Some(hist.len().saturating_sub(1)),
+            (true, Some(i)) => Some(i.saturating_sub(1)),
+            (false, Some(i)) if i + 1 < hist.len() => Some(i + 1),
+            (false, _) => None,
+        };
+        if is_split {
+            self.split_history_idx = next;
+        } else {
+            self.history_idx = next;
+        }
+        let text = match next {
+            Some(i) => hist.get(i).cloned().unwrap_or_default(),
+            None => String::new(),
+        };
+        self.set_text(field.clone(), text);
+    }
+
     pub fn send_console_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.console_target() else {
             return;
         };
-        let command = self.text(&Field::ConsoleInput);
+        self.send_console_to(id, Field::ConsoleInput, window, cx);
+    }
+
+    pub fn send_console_input2(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.split_instance else {
+            return;
+        };
+        self.send_console_to(id, Field::ConsoleInput2, window, cx);
+    }
+
+    fn send_console_to(&mut self, id: i64, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        let command = self.text(&field);
         if command.trim().is_empty() {
             return;
         }
         match self.state.send_command(id, &command) {
             Ok(()) => {
-                self.set_text(Field::ConsoleInput, "");
+                self.set_text(field.clone(), "");
+                if field == Field::ConsoleInput2 {
+                    self.split_history_idx = None;
+                } else {
+                    self.history_idx = None;
+                }
             }
             Err(e) => self.state.toast_err(e),
         }

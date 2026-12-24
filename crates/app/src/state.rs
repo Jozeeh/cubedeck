@@ -147,6 +147,7 @@ pub struct AppState {
     pub next_schedule_id: u64,
     pub javas: Vec<JavaInstall>,
     pub disk_usage: HashMap<i64, u64>,
+    pub console_history: HashMap<i64, Vec<String>>,
     disk_pending: HashSet<i64>,
     pub toast: Option<Toast>,
     pub update_status: Option<(bool, String)>,
@@ -175,6 +176,7 @@ impl AppState {
             next_schedule_id: 1,
             javas: Vec::new(),
             disk_usage: HashMap::new(),
+            console_history: HashMap::new(),
             disk_pending: HashSet::new(),
             toast: None,
             update_status: None,
@@ -212,6 +214,7 @@ impl AppState {
             next_schedule_id: 1,
             javas: Vec::new(),
             disk_usage: HashMap::new(),
+            console_history: HashMap::new(),
             disk_pending: HashSet::new(),
             toast: None,
             update_status: None,
@@ -733,6 +736,13 @@ impl AppState {
         });
         if lower == "stop" {
             self.set_state(id, State::Stopping);
+        }
+        let history = self.console_history.entry(id).or_default();
+        if history.last().map(String::as_str) != Some(cmd) {
+            history.push(cmd.to_string());
+            if history.len() > 100 {
+                history.remove(0);
+            }
         }
         Ok(())
     }
