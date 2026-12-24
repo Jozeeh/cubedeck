@@ -808,6 +808,7 @@ impl CubeDeck {
         scroll_id: &'static str,
         scroll: ScrollHandle,
         is_secondary: bool,
+        header_extra: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = inst.id;
@@ -915,6 +916,7 @@ impl CubeDeck {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .when_some(header_extra, |d, extra| d.child(extra))
                             .child(div().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child(format!("{} líneas", lines.len())))
                             .child(
                                 div()
@@ -1002,119 +1004,99 @@ impl CubeDeck {
                 self.console_split = false;
             }
         }
-        let companion_chips: Vec<AnyElement> = if self.console_split {
-            companions
-                .iter()
-                .take(5)
-                .map(|(cid, cname)| {
-                    let cid = *cid;
-                    let active = self.split_instance == Some(cid);
-                    div()
-                        .id(SharedString::from(format!("console-companion-{cid}")))
-                        .flex()
-                        .items_center()
-                        .h(px(22.))
-                        .px(px(8.))
-                        .rounded(px(11.))
-                        .border_1()
-                        .border_color(if active { navy() } else { rule_soft() })
-                        .bg(if active { paper3() } else { paper() })
-                        .font_family(MONO)
-                        .text_size(fs(8.))
-                        .text_color(if active { ink() } else { mute() })
-                        .cursor_pointer()
-                        .hover(|s| s.border_color(navy()))
-                        .child(cname.clone())
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.split_instance = Some(cid);
-                            this.split_history_idx = None;
-                            this.focus_field = Some(Field::ConsoleInput2);
-                            window.focus(&this.focus, cx);
-                            cx.notify();
-                        }))
-                        .into_any_element()
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let toolbar = div()
+        let toggle_btn = div()
+            .id("console-mode-toggle")
             .flex()
             .items_center()
-            .justify_between()
-            .gap_2()
-            .flex_none()
-            .w_full()
-            .pb(px(8.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("console-mode-toggle")
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(4.))
-                            .border_1()
-                            .border_color(if self.console_split { navy() } else { rule_soft() })
-                            .bg(if self.console_split { ok_bg() } else { paper3() })
-                            .text_size(fs(9.5))
-                            .text_color(if self.console_split { navy() } else { ink_soft() })
-                            .cursor_pointer()
-                            .hover(|s| s.border_color(navy()))
-                            .child(if self.console_split {
-                                "◫ Vista dividida · activa"
-                            } else {
-                                "◫ Activar vista dividida"
-                            })
-                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                if !this.console_split && this.state.board.instances.len() < 2 {
-                                    this.state.toast_err("Necesitas al menos otra instancia para dividir la consola.");
-                                } else {
-                                    this.console_split = !this.console_split;
-                                    if this.console_split && this.split_instance.is_none() {
-                                        this.split_instance = this
-                                            .state
-                                            .board
-                                            .instances
-                                            .iter()
-                                            .find(|i| i.id != this.active_instance.unwrap_or(0))
-                                            .map(|i| i.id);
-                                        this.focus_field = Some(Field::ConsoleInput2);
-                                    }
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .children(companion_chips),
-            )
-            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("Enter envía · ↑↓ historial · clic en un panel para escribir en él"));
+            .gap_1()
+            .px(px(6.))
+            .py(px(2.))
+            .rounded(px(3.))
+            .font_family(MONO)
+            .text_size(fs(8.))
+            .text_color(console_info())
+            .cursor_pointer()
+            .hover(|s| s.bg(console_rule()))
+            .child(if self.console_split { "◫ Única" } else { "◫ Dividir" })
+            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                if !this.console_split && this.state.board.instances.len() < 2 {
+                    this.state
+                        .toast_err("Necesitas al menos otra instancia para dividir la consola.");
+                } else {
+                    this.console_split = !this.console_split;
+                    if this.console_split && this.split_instance.is_none() {
+                        this.split_instance = this
+                            .state
+                            .board
+                            .instances
+                            .iter()
+                            .find(|i| i.id != this.active_instance.unwrap_or(0))
+                            .map(|i| i.id);
+                        this.focus_field = Some(Field::ConsoleInput2);
+                    }
+                }
+                cx.notify();
+            }))
+            .into_any_element();
 
         let mut row = div().flex().flex_row().gap_2().flex_1().min_h(px(0.)).w_full();
         let scroll_a = self.console_scroll.clone();
-        row = row.child(self.console_panel_for(inst, Field::ConsoleInput, "inst-console-scroll", scroll_a, false, cx));
+        row = row.child(self.console_panel_for(
+            inst,
+            Field::ConsoleInput,
+            "inst-console-scroll",
+            scroll_a,
+            false,
+            Some(toggle_btn),
+            cx,
+        ));
         if self.console_split {
             if let Some(sid) = self.split_instance {
                 if let Some(other) = self.state.board.find_instance(sid).cloned() {
                     let scroll_b = self.console_scroll2.clone();
-                    row = row.child(self.console_panel_for(&other, Field::ConsoleInput2, "inst-console-scroll-2", scroll_b, true, cx));
+                    let others = companions.clone();
+                    let switch_btn = div()
+                        .id("console-switch-companion")
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(px(3.))
+                        .font_family(MONO)
+                        .text_size(fs(8.))
+                        .text_color(console_info())
+                        .cursor_pointer()
+                        .hover(|s| s.bg(console_rule()))
+                        .child("⇄ cambiar")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            if !others.is_empty() {
+                                let idx = others
+                                    .iter()
+                                    .position(|(cid, _)| Some(*cid) == this.split_instance)
+                                    .unwrap_or(0);
+                                let next = others[(idx + 1) % others.len()].0;
+                                this.split_instance = Some(next);
+                                this.split_history_idx = None;
+                                this.focus_field = Some(Field::ConsoleInput2);
+                                window.focus(&this.focus, cx);
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element();
+                    row = row.child(self.console_panel_for(
+                        &other,
+                        Field::ConsoleInput2,
+                        "inst-console-scroll-2",
+                        scroll_b,
+                        true,
+                        Some(switch_btn),
+                        cx,
+                    ));
                 }
             }
         }
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .child(toolbar)
-            .child(row)
-            .into_any_element()
+        row.into_any_element()
     }
 
     // -----------------------------------------------------------------
