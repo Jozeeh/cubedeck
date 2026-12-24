@@ -1043,7 +1043,9 @@ impl CubeDeck {
             kind: kind.clone(),
             jar_tab: 0,
             own_jar: None,
-            accepts_eula: settings.accept_eula,
+            // El asistente parte con el EULA marcado, como el diseño de Pencil;
+            // el usuario puede desmarcarlo antes de crear la instancia.
+            accepts_eula: true,
             project_id: self.active_project,
             error: None,
         };
@@ -1673,8 +1675,8 @@ impl CubeDeck {
                     .flex_col()
                     .gap(px(2.))
                     .flex_1()
-                    .min_w(px(96.))
-                    .px(px(8.))
+                    .min_w(px(0.))
+                    .px(px(7.))
                     .py(px(7.))
                     .rounded(px(4.))
                     .border_1()
@@ -1689,14 +1691,23 @@ impl CubeDeck {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(fs(10.))
+                                    .text_size(fs(9.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(ink())
                                     .child(label),
                             )
                             .child(div().text_color(navy()).text_size(fs(8.)).child(if active { "●" } else { "" })),
                     )
-                    .child(div().font_family(MONO).text_size(fs(7.)).text_color(mute()).child(api))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w(px(0.))
+                            .truncate()
+                            .font_family(MONO)
+                            .text_size(fs(6.5))
+                            .text_color(mute())
+                            .child(api),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.wizard.kind = id.clone();
                         this.wizard.error = None;
@@ -1826,7 +1837,7 @@ impl CubeDeck {
                         .flex_col()
                         .gap_2()
                         .child(label_section("TIPO DE SERVIDOR"))
-                        .child(div().flex().flex_wrap().gap_2().w_full().children(provider_cards))
+                        .child(div().flex().gap_2().w_full().children(provider_cards))
                         .child(
                             div()
                                 .px(px(10.))
