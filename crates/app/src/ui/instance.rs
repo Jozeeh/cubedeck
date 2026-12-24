@@ -1203,6 +1203,10 @@ impl CubeDeck {
                 let path_delete = path.clone();
                 let _dir_for_enter = path.clone();
                 let is_dir = *is_dir;
+                let is_db = !is_dir && dbview::is_sqlite_file(&path);
+                let path_db_row = path.clone();
+                let path_db_btn = path.clone();
+                let type_label = dbview::file_type_label(name, is_dir);
                 let size_text = if is_dir { "—".to_string() } else { format_bytes(*size) };
                 let icon = file_icon(name, is_dir);
                 div()
@@ -1221,6 +1225,7 @@ impl CubeDeck {
                     .child(div().flex_1().min_w(px(0.)).text_size(fs(10.)).text_color(if is_dir { navy() } else { ink() }).when(is_dir, |d| d.font_weight(FontWeight::SEMIBOLD)).child(name.clone()))
                     .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).w(px(80.)).child(size_text))
                     .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).w(px(100.)).child(modified.clone()))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).w(px(64.)).child(type_label))
                     .child(
                         div()
                             .id(SharedString::from(format!("file-open-{name}")))
@@ -1236,6 +1241,8 @@ impl CubeDeck {
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 if is_dir {
                                     this.enter_rel(&name_owned, cx);
+                                } else if is_db {
+                                    this.open_db_view(id, path_db_btn.clone(), cx);
                                 } else {
                                     this.open_file_in_editor(id, path_open_btn.clone(), window, cx);
                                 }
@@ -1315,6 +1322,8 @@ impl CubeDeck {
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         if is_dir {
                             this.enter_rel(&name_c, cx);
+                        } else if is_db {
+                            this.open_db_view(id, path_db_row.clone(), cx);
                         } else {
                             let _ = &name_edit;
                             this.open_file_in_editor(id, path_open_row.clone(), window, cx);
@@ -1413,12 +1422,13 @@ impl CubeDeck {
                     .child(eyebrow("INSTANCIA · ARCHIVOS", navy()))
                     .child(title("Archivos de la instancia", 24.)),
             );
-        let body = card()
+        let show_db = self.db_view.instance_id == Some(id) && self.db_view.path.is_some();
+        let list_pane = div()
+            .flex()
+            .flex_col()
             .flex_1()
-            .min_h(px(0.))
-            .w_full()
-            .overflow_hidden()
-            .child(div().flex().items_center().flex_none().px(px(10.)).pt(px(8.)).pb(px(6.)).child(toolbar))
+            .min_w(px(0.))
+            .h_full()
             .child(
                 div()
                     .flex()
@@ -1436,6 +1446,7 @@ impl CubeDeck {
                     .child(div().flex_1().child("NOMBRE"))
                     .child(div().w(px(80.)).child("TAMAÑO"))
                     .child(div().w(px(100.)).child("MODIFICADO"))
+                    .child(div().w(px(64.)).child("TIPO"))
                     .child(div().w(px(170.)).child("ACCIONES")),
             )
             .child(
@@ -1454,7 +1465,24 @@ impl CubeDeck {
                         }))
                     })
                     .children(rows),
-            )
+            );
+        let mut content = div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .child(list_pane);
+        if show_db {
+            content = content.child(self.db_panel_for(id, cx));
+        }
+        let body = card()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_hidden()
+            .child(div().flex().items_center().flex_none().px(px(10.)).pt(px(8.)).pb(px(6.)).child(toolbar))
+            .child(content)
             .child(
                 div()
                     .flex()
@@ -1470,7 +1498,7 @@ impl CubeDeck {
                     .text_size(fs(8.))
                     .text_color(mute())
                     .child(format!("{count} elementos · {}", format_bytes(total_size)))
-                    .child("clic en un archivo para abrirlo en el editor integrado · los .jar se copian desde Plugins"),
+                    .child("clic en un archivo para abrirlo en el editor integrado · los .db se abren en el visor SQLite"),
             )
             .into_any_element();
         div()
@@ -1481,6 +1509,439 @@ impl CubeDeck {
             .min_h(px(0.))
             .w_full()
             .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn db_panel_for(&mut self, _inst_id: i64, cx: &mut Context<Self>) -> AnyElement {
+        let view = self.db_view.clone();
+        let Some(path) = view.path.clone() else {
+            return div().into_any_element();
+        };
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let wal_text = if view.wal { "WAL activo" } else { "sin WAL" };
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .flex_none()
+            .px(px(12.))
+            .py(px(8.))
+            .bg(paper2())
+            .border_b_1()
+            .border_color(rule_soft())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w(px(0.))
+                    .child(div().flex_none().font_family(MONO).text_size(fs(10.)).text_color(navy()).child("▤"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .min_w(px(0.))
+                            .child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(fs(9.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(ink())
+                                    .truncate()
+                                    .child(format!("{file_name} · SQLite")),
+                            )
+                            .child(
+                                div()
+                                    .font_family(MONO)
+                                    .text_size(fs(7.5))
+                                    .text_color(mute())
+                                    .child(format!(
+                                        "{} {} · {} · {}",
+                                        view.tables.len(),
+                                        if view.tables.len() == 1 { "tabla" } else { "tablas" },
+                                        format_bytes(view.file_size),
+                                        wal_text
+                                    )),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .flex_none()
+                    .child(
+                        div()
+                            .id("db-refresh")
+                            .px(px(7.))
+                            .py(px(2.))
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(rule())
+                            .bg(paper3())
+                            .font_family(MONO)
+                            .text_size(fs(8.))
+                            .text_color(navy())
+                            .cursor_pointer()
+                            .hover(|s| s.border_color(navy()))
+                            .child("↻ Recargar")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                this.db_view.refresh_tables();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("db-close")
+                            .px(px(6.))
+                            .py(px(2.))
+                            .rounded(px(3.))
+                            .font_family(MONO)
+                            .text_size(fs(9.))
+                            .text_color(mute())
+                            .cursor_pointer()
+                            .hover(|s| s.bg(paper3()))
+                            .child("✕")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| this.close_db_view(cx))),
+                    ),
+            );
+        let tabs_row = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_none()
+            .px(px(10.))
+            .pt(px(6.))
+            .border_b_1()
+            .border_color(rule_soft())
+            .children(
+                [dbview::DbTab::Tables, dbview::DbTab::Query, dbview::DbTab::Structure]
+                    .into_iter()
+                    .map(|t| {
+                        let active = view.tab == t;
+                        div()
+                            .id(SharedString::from(format!("db-tab-{}", t.label())))
+                            .px(px(10.))
+                            .py(px(5.))
+                            .border_b(px(2.))
+                            .border_color(if active { navy() } else { rgba(0x00000000) })
+                            .font_family(MONO)
+                            .text_size(fs(8.5))
+                            .text_color(if active { navy() } else { mute() })
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(ink()))
+                            .child(t.label())
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                                this.db_view.tab = t;
+                                if t == dbview::DbTab::Query
+                                    && this.db_view.query.trim().is_empty()
+                                {
+                                    let table = this
+                                        .db_view
+                                        .selected
+                                        .clone()
+                                        .unwrap_or_else(|| "sqlite_master".into());
+                                    let q = format!(
+                                        "SELECT * FROM {} LIMIT 20",
+                                        dbview::quote_ident(&table)
+                                    );
+                                    this.db_view.query = q.clone();
+                                    this.set_text(Field::DbQuery, q);
+                                    this.db_view.run_query_text();
+                                }
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                    }),
+            );
+        let body: AnyElement = match view.tab {
+            dbview::DbTab::Tables => {
+                let mut col = div().flex().flex_col().flex_1().min_h(px(0.));
+                if let Some(err) = db_error_box(&view) {
+                    col = col.child(err);
+                }
+                if view.tables.is_empty() && view.error.is_none() {
+                    col = col.child(
+                        div()
+                            .p(px(12.))
+                            .text_size(fs(9.))
+                            .text_color(mute())
+                            .child("La base de datos no tiene tablas de usuario."),
+                    );
+                } else if !view.tables.is_empty() {
+                    let table_rows: Vec<AnyElement> = view
+                        .tables
+                        .iter()
+                        .map(|t| {
+                            let name = t.name.clone();
+                            let active = view.selected.as_deref() == Some(t.name.as_str());
+                            div()
+                                .id(SharedString::from(format!("db-table-{}", t.name)))
+                                .flex()
+                                .flex_col()
+                                .gap(px(1.))
+                                .px(px(8.))
+                                .py(px(5.))
+                                .rounded(px(3.))
+                                .when(active, |d| d.bg(paper3()).border_1().border_color(navy()))
+                                .when(!active, |d| d.cursor_pointer().hover(|s| s.bg(paper2())))
+                                .child(
+                                    div()
+                                        .font_family(MONO)
+                                        .text_size(fs(8.5))
+                                        .text_color(if active { navy() } else { ink() })
+                                        .child(t.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(MONO)
+                                        .text_size(fs(7.5))
+                                        .text_color(mute())
+                                        .child(format!("{} reg · {} cols", t.rows, t.cols)),
+                                )
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                                    this.db_view.select_table(&name);
+                                    cx.notify();
+                                }))
+                                .into_any_element()
+                        })
+                        .collect();
+                    let selected = view.selected.clone().unwrap_or_default();
+                    let start = if view.rows.is_empty() { 0 } else { view.offset + 1 };
+                    let end = view.offset + view.rows.len();
+                    let limit = view.limit;
+                    let grid = if selected.is_empty() {
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(fs(9.))
+                            .text_color(mute())
+                            .child("Elige una tabla a la izquierda.")
+                    } else {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .min_h(px(0.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .flex_none()
+                                    .px(px(10.))
+                                    .py(px(6.))
+                                    .border_b_1()
+                                    .border_color(rule_soft())
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.))
+                                            .truncate()
+                                            .font_family(MONO)
+                                            .text_size(fs(8.))
+                                            .text_color(navy())
+                                            .child(format!("SELECT * FROM {selected} LIMIT {limit}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .flex_none()
+                                            .child(
+                                                div()
+                                                    .id("db-prev-page")
+                                                    .px(px(6.))
+                                                    .py(px(1.))
+                                                    .rounded(px(3.))
+                                                    .font_family(MONO)
+                                                    .text_size(fs(8.))
+                                                    .text_color(if view.offset > 0 { navy() } else { rule() })
+                                                    .when(view.offset > 0, |d| d.cursor_pointer().hover(|s| s.bg(paper2())))
+                                                    .child("‹")
+                                                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                                        this.db_view.offset = this.db_view.offset.saturating_sub(this.db_view.limit.max(1));
+                                                        this.db_view.reload_table();
+                                                        cx.notify();
+                                                    })),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("db-next-page")
+                                                    .px(px(6.))
+                                                    .py(px(1.))
+                                                    .rounded(px(3.))
+                                                    .font_family(MONO)
+                                                    .text_size(fs(8.))
+                                                    .text_color(navy())
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(paper2()))
+                                                    .child("más ›")
+                                                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                                        let limit = this.db_view.limit.max(1);
+                                                        if ((this.db_view.offset + limit) as i64)
+                                                            < this.db_view.total_rows
+                                                        {
+                                                            this.db_view.offset += limit;
+                                                            this.db_view.reload_table();
+                                                        }
+                                                        cx.notify();
+                                                    })),
+                                            ),
+                                    ),
+                            )
+                            .child(db_grid(&view.columns, &view.rows))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .flex_none()
+                                    .px(px(10.))
+                                    .py(px(5.))
+                                    .border_t_1()
+                                    .border_color(rule_soft())
+                                    .font_family(MONO)
+                                    .text_size(fs(7.5))
+                                    .text_color(mute())
+                                    .child(format!(
+                                        "{start}-{end} de {} filas · solo lectura",
+                                        view.total_rows
+                                    ))
+                                    .child("candado activo"),
+                            )
+                    };
+                    col = col.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_1()
+                            .min_h(px(0.))
+                            .w_full()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .w(px(138.))
+                                    .flex_none()
+                                    .h_full()
+                                    .p(px(6.))
+                                    .border_r_1()
+                                    .border_color(rule_soft())
+                                    .children(table_rows),
+                            )
+                            .child(grid),
+                    );
+                }
+                col.into_any_element()
+            }
+            dbview::DbTab::Query => {
+                let input = self.render_input(Field::DbQuery, "SELECT * FROM rewards LIMIT 20", 260., false, cx);
+                let mut col = div().flex().flex_col().flex_1().min_h(px(0.)).gap_2();
+                if let Some(err) = db_error_box(&view) {
+                    col = col.child(err);
+                }
+                col = col
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_none()
+                            .px(px(10.))
+                            .pt(px(8.))
+                            .child(div().flex_1().min_w(px(0.)).child(input))
+                            .child(btn_primary(
+                                "db-run-query",
+                                "Ejecutar",
+                                cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                    this.db_view.query = this.text(&Field::DbQuery);
+                                    this.db_view.run_query_text();
+                                    cx.notify();
+                                }),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .px(px(12.))
+                            .font_family(MONO)
+                            .text_size(fs(7.5))
+                            .text_color(mute())
+                            .child("Solo lectura: SELECT, PRAGMA, WITH o EXPLAIN · Enter ejecuta · máx. 200 filas"),
+                    );
+                if let Some((cols, rows)) = view.query_result.clone() {
+                    col = col
+                        .child(
+                            div()
+                                .px(px(12.))
+                                .font_family(MONO)
+                                .text_size(fs(8.))
+                                .text_color(navy())
+                                .child(format!("{} filas devueltas", rows.len())),
+                        )
+                        .child(db_grid(&cols, &rows));
+                } else if view.error.is_none() {
+                    col = col.child(
+                        div()
+                            .p(px(12.))
+                            .text_size(fs(9.))
+                            .text_color(mute())
+                            .child("Escribe una consulta y pulsa Ejecutar para ver los resultados."),
+                    );
+                }
+                col.into_any_element()
+            }
+            dbview::DbTab::Structure => {
+                let mut col = div().flex().flex_col().flex_1().min_h(px(0.));
+                if let Some(err) = db_error_box(&view) {
+                    col = col.child(err);
+                }
+                let sql_text = if view.structure.trim().is_empty() {
+                    "Selecciona una tabla en la pestaña Tablas para ver su CREATE.".to_string()
+                } else {
+                    view.structure.clone()
+                };
+                col = col.child(
+                    div()
+                        .id("db-structure-scroll")
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h(px(0.))
+                        .overflow_y_scroll()
+                        .p(px(12.))
+                        .font_family(MONO)
+                        .text_size(fs(9.))
+                        .text_color(ink_soft())
+                        .child(sql_text),
+                );
+                col.into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .w(px(430.))
+            .flex_none()
+            .h_full()
+            .bg(paper())
+            .border_l_1()
+            .border_color(rule_soft())
+            .child(head)
+            .child(tabs_row)
             .child(body)
             .into_any_element()
     }
@@ -4069,4 +4530,93 @@ fn friendly_time(at: std::time::SystemTime, now: chrono::DateTime<chrono::Local>
     } else {
         dt.format("%d/%m %H:%M").to_string()
     }
+}
+
+/// Rejilla de solo lectura para el visor SQLite: cabecera de columnas y filas.
+fn db_grid(columns: &[String], rows: &[Vec<String>]) -> Div {
+    let head = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .flex_none()
+        .px(px(10.))
+        .py(px(5.))
+        .bg(paper2())
+        .border_b_1()
+        .border_color(rule_soft())
+        .children(columns.iter().map(|c| {
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .truncate()
+                .font_family(MONO)
+                .text_size(fs(8.))
+                .text_color(mute())
+                .child(c.clone())
+        }));
+    let body: Vec<AnyElement> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .flex_none()
+                .px(px(10.))
+                .py(px(4.))
+                .when(i % 2 == 1, |d| d.bg(paper2()))
+                .border_b_1()
+                .border_color(rule_soft())
+                .children(r.iter().map(|v| {
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .font_family(MONO)
+                        .text_size(fs(8.5))
+                        .text_color(ink_soft())
+                        .child(v.clone())
+                }))
+                .into_any_element()
+        })
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.))
+        .child(head)
+        .child(
+            div()
+                .id("db-grid-scroll")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(px(0.))
+                .overflow_y_scroll()
+                .when(rows.is_empty(), |d| {
+                    d.child(div().p(px(10.)).text_size(fs(9.)).text_color(mute()).child("Sin filas."))
+                })
+                .children(body),
+        )
+}
+
+/// Tarjeta de error para el visor SQLite.
+fn db_error_box(view: &dbview::DbView) -> Option<AnyElement> {
+    view.error.as_ref().map(|e| {
+        div()
+            .m(px(8.))
+            .p(px(9.))
+            .rounded(px(4.))
+            .bg(err_bg())
+            .border_1()
+            .border_color(red())
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(div().font_family(MONO).text_size(fs(8.5)).text_color(red()).child("ERROR SQLITE"))
+            .child(div().text_size(fs(9.)).text_color(ink_soft()).child(e.clone()))
+            .into_any_element()
+    })
 }

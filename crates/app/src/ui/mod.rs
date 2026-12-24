@@ -1,6 +1,7 @@
 //! Interfaz GPUI de CubeDeck: cromo, pestañas, puerta de carpeta raíz y
 //! enrutado de vistas.
 
+pub mod dbview;
 pub mod editor;
 pub mod home;
 pub mod instance;
@@ -254,6 +255,7 @@ pub enum Field {
     ConsoleInput2,
     FilesFilter,
     LogFilter,
+    DbQuery,
     Editor,
     ModalInput,
     Search,
@@ -380,6 +382,7 @@ pub struct CubeDeck {
     pub modal: Option<Modal>,
     pub wizard: WizardState,
     pub editor: EditorState,
+    pub db_view: dbview::DbView,
     pub files_rel: String,
     pub log_instance: Option<i64>,
     pub log_levels: [bool; 3],
@@ -485,6 +488,7 @@ impl CubeDeck {
             modal: None,
             wizard: WizardState::default(),
             editor: EditorState::default(),
+            db_view: dbview::DbView::default(),
             files_rel: String::new(),
             log_instance: None,
             log_levels: [true, true, true],
@@ -675,6 +679,10 @@ impl CubeDeck {
             Field::ModalInput => self.confirm_prompt(cx),
             Field::ConsoleInput => self.send_console_input(window, cx),
             Field::ConsoleInput2 => self.send_console_input2(window, cx),
+            Field::DbQuery => {
+                self.db_view.query = self.text(&Field::DbQuery);
+                self.db_view.run_query_text();
+            }
             Field::Search => self.open_first_search_result(cx),
             Field::ProjectName | Field::ProjectDesc
                 if self.active == Tab::Project(0) => {
@@ -968,6 +976,18 @@ impl CubeDeck {
                 self.focus_field = None;
             }
         }
+    }
+
+    pub fn open_db_view(&mut self, instance_id: i64, path: PathBuf, cx: &mut Context<Self>) {
+        self.db_view.load(instance_id, &path);
+        self.focus_field = None;
+        cx.notify();
+    }
+
+    pub fn close_db_view(&mut self, cx: &mut Context<Self>) {
+        self.db_view.close();
+        self.focus_field = None;
+        cx.notify();
     }
 
     pub fn open_settings(&mut self, section: SettingsSection, cx: &mut Context<Self>) {

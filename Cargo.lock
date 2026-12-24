@@ -138,6 +138,7 @@ dependencies = [
  "model",
  "proc",
  "raw-window-handle",
+ "rusqlite",
  "serde",
  "serde_json",
  "serde_yaml",
