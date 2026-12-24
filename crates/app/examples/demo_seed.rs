@@ -60,6 +60,11 @@ fn main() {
         "# AuroraCore · config principal\nstorage:\n  type: sqlite\n  path: \"plugins/AuroraCore/data.db\"\n  backup:\n    interval: 6h\n    keep: 12\nrewards:\n  cooldown: 90s\n  tiers:\n    bronze: 120\n    silver: 240\n    gold: 480\nannounce:\n  prefix: \"&#1F4A70[+]\"\n  sound: block.note_block.chime\n",
     )
     .expect("config.yml");
+    fs::write(
+        dir.join("rewards.yml"),
+        "# Demo de avisos del validador\nrewards:\n    cooldown: 90s\n    tiers:\n        bronze: 120\n        silver: \"240\"\n        gold: 480\n    path: \"plugins/AuroraCore/rewards\"\n",
+    )
+    .expect("rewards.yml");
 
     let sp = dir.join("server.properties");
     let txt = fs::read_to_string(&sp).unwrap_or_default();
@@ -90,6 +95,43 @@ fn main() {
         "storage:\n  type: sqlite\n",
     )
     .unwrap();
+
+    {
+        let conn = rusqlite::Connection::open(plugins.join("AuroraCore").join("data.db")).expect("data.db");
+        conn.execute_batch(
+            "CREATE TABLE rewards (
+                 id INTEGER PRIMARY KEY,
+                 player_uuid TEXT NOT NULL,
+                 tier TEXT NOT NULL,
+                 amount INTEGER NOT NULL,
+                 claimed_at TEXT NOT NULL
+             );
+             CREATE TABLE players (
+                 uuid TEXT PRIMARY KEY,
+                 name TEXT NOT NULL,
+                 coins INTEGER NOT NULL DEFAULT 0,
+                 claims INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE TABLE claims (
+                 id INTEGER PRIMARY KEY,
+                 player_uuid TEXT NOT NULL,
+                 reward_id INTEGER NOT NULL,
+                 status TEXT NOT NULL
+             );
+             INSERT INTO rewards (player_uuid, tier, amount, claimed_at) VALUES
+                 ('a1c8…4f2', 'bronze', 120, '2026-12-20 12:04'),
+                 ('a1c8…4f2', 'silver', 240, '2026-12-21 09:12'),
+                 ('7b2e…91a', 'bronze', 120, '2026-12-21 18:40'),
+                 ('7b2e…91a', 'gold', 480, '2026-12-22 11:52');
+             INSERT INTO players (uuid, name, coins, claims) VALUES
+                 ('a1c8…4f2', 'Alex', 480, 2),
+                 ('7b2e…91a', 'Nyx', 150, 2);
+             INSERT INTO claims (player_uuid, reward_id, status) VALUES
+                 ('a1c8…4f2', 1, 'ok'),
+                 ('a7e2…91a', 4, 'pending');",
+        )
+        .expect("seed data.db");
+    }
 
     let bdir = ops::instance_backup_dir(&root2, &inst.name);
     ops::create_backup(&dir, &bdir, "manual").expect("backup 1");
