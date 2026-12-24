@@ -2056,7 +2056,56 @@ impl CubeDeck {
                     .child(pill(if occupied { "OCUPADO" } else { "LIBRE" }, if occupied { err_bg() } else { ok_bg() }, if occupied { red() } else { navy() })),
             )
             .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(fs(26.)).text_color(ink()).child(format!(":{}", inst.port)))
-            .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).child(format!("host 127.0.0.1 · {}", if running { "proceso en marcha" } else { "proceso detenido" })));
+            .child(
+                div()
+                    .font_family(MONO)
+                    .text_size(fs(8.5))
+                    .text_color(mute())
+                    .child(format!("host 127.0.0.1 · {}", if running { "proceso en marcha" } else { "proceso detenido" })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap_2()
+                    .pt(px(6.))
+                    .child(btn_secondary(
+                        "net-assign-port",
+                        "⇄ Asignar puerto nuevo",
+                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                            match this.state.assign_free_port(id) {
+                                Ok(port) => {
+                                    this.state.toast_ok(format!("Puerto cambiado a {port}"));
+                                    if this.state.running.contains_key(&id) {
+                                        this.state.toast_ok(format!("Puerto {port} guardado; reinicia la instancia para aplicarlo"));
+                                    }
+                                }
+                                Err(e) => this.state.toast_err(e),
+                            }
+                            cx.notify();
+                        }),
+                    ))
+                    .child(btn_secondary(
+                        "net-tunnel",
+                        "⇪ Abrir túnel para compartir",
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            let port = this
+                                .active_instance
+                                .and_then(|p| this.state.board.find_instance(p))
+                                .map(|i| i.port)
+                                .unwrap_or(25565);
+                            let message = format!(
+                                "Abrir un túnel requiere un servicio externo (por ejemplo playit.gg, ngrok o frp). CubeDeck no puede abrir puertos en tu router por ti.\n\n1. Instala o ejecuta el cliente del túnel que prefieras.\n2. Apúntalo a 127.0.0.1:{port} (el puerto de esta instancia).\n3. Comparte la dirección pública que te dé el túnel.\n\nEl puerto local sigue siendo 127.0.0.1:{port}."
+                            );
+                            this.open_modal(
+                                Modal::Info { title: "Compartir por túnel".into(), message },
+                                window,
+                                cx,
+                            );
+                        }),
+                    )),
+            );
         let host_card = card_pad()
             .flex_1()
             .min_w(px(220.))
@@ -2064,7 +2113,18 @@ impl CubeDeck {
             .child(label_section("DIRECCIÓN LOCAL"))
             .child(div().font_family(MONO).text_size(fs(13.)).text_color(ink()).child(format!("127.0.0.1:{}", inst.port)))
             .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).child("server.properties › server-port"))
-            .child(div().text_size(fs(9.5)).text_color(mute()).child("El cliente se conecta a esta dirección en red local. Si el puerto está ocupado, el servidor no podrá abrirlo."));
+            .child(div().text_size(fs(9.5)).text_color(mute()).child("El cliente se conecta a esta dirección en red local. Si el puerto está ocupado, el servidor no podrá abrirlo."))
+            .child(
+                div()
+                    .mt_1()
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(4.))
+                    .bg(warn_bg())
+                    .text_size(fs(9.))
+                    .text_color(ink_soft())
+                    .child("Aviso: en local no se abre el router. Para jugar fuera de tu red usa un túnel o reenvía el puerto manualmente."),
+            );
         let check_card = card_pad()
             .w(px(260.))
             .flex_none()
@@ -2104,6 +2164,64 @@ impl CubeDeck {
                 d.child(div().text_size(fs(9.5)).text_color(red()).child(format!("⚠ Dos instancias en el mismo puerto avisan antes de arrancar: {}", sharing.join(", "))))
             });
 
+        // Tabla de puertos: primario y RCON si está activo en server.properties.
+        let mut port_rows: Vec<Div> = vec![div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .w_full()
+            .px(px(10.))
+            .py(px(7.))
+            .border_b_1()
+            .border_color(rule_soft())
+            .child(div().w(px(90.)).font_family(MONO).text_size(fs(9.)).text_color(navy()).child(format!(":{}", inst.port)))
+            .child(div().w(px(120.)).font_family(MONO).text_size(fs(8.5)).text_color(mute()).child("127.0.0.1"))
+            .child(div().flex_1().text_size(fs(10.)).text_color(ink()).child("Primario"))
+            .child(pill("ASIGNADO", ok_bg(), navy()))];
+        let root = self.state.root.clone().unwrap_or_default();
+        let props_text = fs::read_to_string(ops::resolve_dir(&root, &inst.dir).join("server.properties")).unwrap_or_default();
+        let props = mc::Properties::parse(&props_text);
+        let rcon_on = props.get("enable-rcon").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false);
+        let rcon_port = props.get("rcon.port").and_then(|p| p.parse::<u16>().ok()).unwrap_or(25575);
+        if rcon_on {
+            let rcon_busy = ops::port_in_use(rcon_port);
+            port_rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .px(px(10.))
+                    .py(px(7.))
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .child(div().w(px(90.)).font_family(MONO).text_size(fs(9.)).text_color(ink_soft()).child(format!(":{rcon_port}")))
+                    .child(div().w(px(120.)).font_family(MONO).text_size(fs(8.5)).text_color(mute()).child("127.0.0.1"))
+                    .child(div().flex_1().text_size(fs(10.)).text_color(ink()).child("RCON"))
+                    .child(pill(if rcon_busy { "OCUPADO" } else { "ASIGNADO" }, warn_bg(), amber())),
+            );
+        }
+        let ports_card = card()
+            .w_full()
+            .child(
+                div()
+                    .px(px(14.))
+                    .py(px(9.))
+                    .border_b_1()
+                    .border_color(rule_soft())
+                    .child(label_section("TABLA DE PUERTOS")),
+            )
+            .children(port_rows)
+            .child(
+                div()
+                    .px(px(14.))
+                    .py(px(7.))
+                    .font_family(MONO)
+                    .text_size(fs(8.))
+                    .text_color(mute())
+                    .child("RCON se activa en server.properties con enable-rcon=true."),
+            );
+
         div()
             .id("net-scroll")
             .flex()
@@ -2113,7 +2231,8 @@ impl CubeDeck {
             .min_h(px(0.))
             .w_full()
             .overflow_y_scroll()
-            .child(div().flex().flex_row().gap_3().w_full().items_start().child(port_card).child(host_card).child(check_card))
+            .child(div().flex().flex_row().flex_wrap().gap_3().w_full().items_start().child(port_card).child(host_card).child(check_card))
+            .child(ports_card)
             .child(shared_card)
             .into_any_element()
     }

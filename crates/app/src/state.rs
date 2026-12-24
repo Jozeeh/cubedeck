@@ -786,6 +786,54 @@ impl AppState {
     // Backups, descargas, despliegue y actualizaciones
     // -----------------------------------------------------------------
 
+    /// Busca y asigna el siguiente puerto libre a una instancia, y lo refleja
+    /// en `server.properties` si el archivo existe.
+    pub fn assign_free_port(&mut self, instance_id: i64) -> Result<u16, String> {
+        let Some(inst) = self.board.find_instance(instance_id).cloned() else {
+            return Err("Instancia no encontrada.".into());
+        };
+        let used: Vec<u16> = self
+            .board
+            .instances
+            .iter()
+            .filter(|i| i.id != instance_id)
+            .map(|i| i.port)
+            .collect();
+        let mut chosen: Option<u16> = None;
+        for p in 25565u32..=65535 {
+            let port = p as u16;
+            if !used.contains(&port) && !ops::port_in_use(port) {
+                chosen = Some(port);
+                break;
+            }
+        }
+        let Some(port) = chosen else {
+            return Err("No quedan puertos libres en el rango 25565–65535.".into());
+        };
+        if let Some(entry) = self.board.instances.iter_mut().find(|i| i.id == instance_id) {
+            entry.port = port;
+        }
+        if let Some(store) = &self.store {
+            if let Some(updated) = self.board.find_instance(instance_id) {
+                let _ = store.save_instance(updated);
+            }
+        }
+        if let Some(root) = &self.root {
+            let path = ops::resolve_dir(root, &inst.dir).join("server.properties");
+            if let Ok(text) = fs::read_to_string(&path) {
+                let mut props = mc::Properties::parse(&text);
+                props.set("server-port", &port.to_string());
+                let _ = fs::write(&path, props.render());
+            }
+        }
+        self.log_event(
+            Some(instance_id),
+            "info",
+            &format!("Puerto de {} cambiado a {port}", inst.name),
+        );
+        Ok(port)
+    }
+
     /// Pide el tamaño en disco de una instancia sin bloquear la interfaz.
     /// El resultado llega por `BgResult::DiskUsage` y se cachea en `disk_usage`.
     pub fn request_disk_usage(&mut self, instance_id: i64) {
