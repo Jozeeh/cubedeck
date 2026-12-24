@@ -1987,8 +1987,6 @@ impl CubeDeck {
     fn instance_schedules_view(&mut self, inst: &model::Instance, cx: &mut Context<Self>) -> AnyElement {
         let id = inst.id;
         let now = Local::now();
-        let suffix = self.state.board.settings.disable_suffix_plugin.clone();
-        let _ = suffix;
         let hour_input = self.render_input(Field::ScheduleHour, "04", 52., true, cx);
         let minute_input = self.render_input(Field::ScheduleMinute, "00", 52., true, cx);
         let kind = self.schedule_kind;
@@ -2109,6 +2107,7 @@ impl CubeDeck {
                                     let kind = this.schedule_kind;
                                     this.state.add_schedule(id, kind, h, m, days);
                                     this.schedule_error = None;
+                                    this.schedule_form_open = false;
                                     this.state.toast_ok("Tarea programada añadida");
                                 }
                             }
@@ -2127,160 +2126,458 @@ impl CubeDeck {
             .filter(|s| s.instance_id == id)
             .cloned()
             .collect();
-        let rows: Vec<Div> = mine
+        let active_count = mine.iter().filter(|s| s.enabled).count();
+        let paused_count = mine.len() - active_count;
+
+        // Cabecera fiel a Pencil: INSTANCIA · TAREAS AUTOMÁTICAS / Programaciones.
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .w_full()
+            .flex_none()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(eyebrow("INSTANCIA · TAREAS AUTOMÁTICAS", navy()))
+                    .child(title("Programaciones", 24.)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(btn_primary(
+                        "sched-new",
+                        "＋ Nueva tarea",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.schedule_form_open = !this.schedule_form_open;
+                            this.schedule_error = None;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(btn_secondary(
+                        "sched-runs",
+                        "⏱ Ejecuciones",
+                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                            this.schedule_runs_open = !this.schedule_runs_open;
+                            cx.notify();
+                        }),
+                    )),
+            );
+
+        // Barra "Siguiente" con cuenta atrás.
+        let mut upcoming: Vec<(chrono::DateTime<Local>, &schedule::Schedule)> = mine
+            .iter()
+            .filter(|s| s.enabled)
+            .map(|s| (schedule::next_run(s, now), s))
+            .collect();
+        upcoming.sort_by_key(|(dt, _)| *dt);
+        let next_bar = if let Some((dt, sched)) = upcoming.first() {
+            let countdown = schedule::countdown(*dt, now);
+            let same_day = dt.date_naive() == now.date_naive();
+            let next_label = if same_day {
+                format!("hoy {}", dt.format("%H:%M"))
+            } else {
+                format!("{} {}", dt.format("%a").to_string().trim_end_matches('.'), dt.format("%H:%M"))
+            };
+            let title_text = match sched.kind {
+                ScheduleKind::Backup => format!("Siguiente: backup de {}", inst.name),
+                ScheduleKind::Restart => format!("Siguiente: reinicio de {}", inst.name),
+            };
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .w_full()
+                .flex_none()
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(px(6.))
+                .bg(paper3())
+                .border_1()
+                .border_color(navy())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .min_w(px(0.))
+                        .child(glyph("◷", navy(), 15.))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .min_w(px(0.))
+                                .child(div().text_size(fs(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(title_text))
+                                .child(
+                                    div()
+                                        .font_family(MONO)
+                                        .text_size(fs(8.))
+                                        .text_color(mute())
+                                        .child(format!("{next_label} · avisa 5 min antes · pospone si hay jugadores en pruebas")),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(MONO)
+                        .text_size(fs(8.5))
+                        .text_color(navy())
+                        .child(countdown),
+                )
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .w_full()
+                .flex_none()
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(px(6.))
+                .bg(paper3())
+                .border_1()
+                .border_color(rule())
+                .child(glyph("◷", mute(), 15.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(div().text_size(fs(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(ink_soft()).child("Sin tareas programadas"))
+                        .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("Pulsa «＋ Nueva tarea» para programar un reinicio o un backup")),
+                )
+        };
+
+        let table_header = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(26.))
+            .px(px(14.))
+            .bg(paper2())
+            .font_family(MONO)
+            .text_size(fs(7.5))
+            .text_color(mute())
+            .child(div().flex_1().child("TAREA"))
+            .child(div().w(px(150.)).child("PRÓXIMA"))
+            .child(div().w(px(86.)).child("ESTADO"))
+            .child(div().w(px(84.)).child(""));
+
+        let rows: Vec<AnyElement> = mine
             .iter()
             .map(|s| {
                 let sid = s.id;
                 let enabled = s.enabled;
                 let next = schedule::next_run(s, now);
-                let countdown = schedule::countdown(next, now);
-                let label = s.schedule_label();
-                let kind = s.kind;
+                let same_day = next.date_naive() == now.date_naive();
+                let next_label = if same_day {
+                    format!("hoy {}", next.format("%H:%M"))
+                } else {
+                    format!("{} {}", next.format("%a").to_string().trim_end_matches('.'), next.format("%H:%M"))
+                };
+                let glyph_s = match s.kind {
+                    ScheduleKind::Backup => "◈",
+                    ScheduleKind::Restart => "↻",
+                };
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
                     .w_full()
-                    .px(px(12.))
+                    .px(px(14.))
                     .py(px(8.))
                     .border_b_1()
                     .border_color(rule_soft())
-                    .child(pill(kind.label().to_uppercase(), if kind == ScheduleKind::Backup { ok_bg() } else { warn_bg() }, navy()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(26.))
+                                    .h(px(26.))
+                                    .rounded(px(4.))
+                                    .bg(paper3())
+                                    .border_1()
+                                    .border_color(rule_soft())
+                                    .text_color(navy())
+                                    .text_size(fs(11.))
+                                    .child(glyph_s),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.))
+                                    .min_w(px(0.))
+                                    .child(div().text_size(fs(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(s.label()))
+                                    .child(
+                                        div()
+                                            .font_family(MONO)
+                                            .text_size(fs(8.))
+                                            .text_color(mute())
+                                            .child(format!("{} · {}", s.days_label(), s.time_label())),
+                                    ),
+                            ),
+                    )
+                    .child(div().flex_none().w(px(150.)).font_family(MONO).text_size(fs(8.5)).text_color(ink_soft()).child(next_label))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(86.))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("sched-toggle-{sid}")))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .h(px(18.))
+                                    .px(px(7.))
+                                    .rounded(px(3.))
+                                    .border_1()
+                                    .border_color(if enabled { navy() } else { rule_soft() })
+                                    .bg(if enabled { ok_bg() } else { warn_bg() })
+                                    .font_family(MONO)
+                                    .text_size(fs(7.5))
+                                    .text_color(if enabled { navy() } else { mute() })
+                                    .cursor_pointer()
+                                    .child(if enabled { "activo" } else { "pausado" })
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                        this.state.toggle_schedule(sid);
+                                        let now_on = this.state.schedules.iter().any(|s| s.id == sid && s.enabled);
+                                        this.state.toast_ok(if now_on { "Tarea activada" } else { "Tarea pausada" });
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .gap_1()
+                            .flex_none()
+                            .w(px(84.))
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("sched-run-{sid}")))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(22.))
+                                    .h(px(22.))
+                                    .rounded(px(11.))
+                                    .border_1()
+                                    .border_color(rule_soft())
+                                    .bg(paper3())
+                                    .text_color(navy())
+                                    .text_size(fs(8.))
+                                    .cursor_pointer()
+                                    .hover(|s| s.border_color(navy()))
+                                    .child("▶")
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                        this.state.run_schedule_now(sid);
+                                        let running = this.state.running.contains_key(&id);
+                                        let is_restart = this.state.schedules.iter().any(|s| s.id == sid && s.kind == ScheduleKind::Restart);
+                                        if is_restart && !running {
+                                            this.state.toast_err("La instancia no está en marcha");
+                                        } else {
+                                            this.state.toast_ok("Tarea lanzada");
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("sched-del-{sid}")))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(px(22.))
+                                    .h(px(22.))
+                                    .rounded(px(4.))
+                                    .font_family(MONO)
+                                    .text_size(fs(8.))
+                                    .text_color(red())
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(err_bg()))
+                                    .child("✕")
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                        this.state.remove_schedule(sid);
+                                        this.state.toast_ok("Tarea eliminada");
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+
+        let table = card()
+            .w_full()
+            .flex_none()
+            .child(table_header)
+            .when(rows.is_empty(), |d| {
+                d.child(
+                    div()
+                        .px(px(14.))
+                        .py(px(18.))
+                        .text_size(fs(9.5))
+                        .text_color(mute())
+                        .child("Sin tareas programadas. Crea un reinicio o un backup con hora y días de la semana."),
+                )
+            })
+            .children(rows)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(14.))
+                    .py(px(7.))
+                    .font_family(MONO)
+                    .text_size(fs(7.5))
+                    .text_color(mute())
+                    .child(format!("{active_count} activas · {paused_count} pausadas"))
+                    .child("clic en el estado para activar o pausar"),
+            );
+
+        let runs: Vec<&crate::state::Event> = self
+            .state
+            .events
+            .iter()
+            .filter(|e| {
+                e.instance_id == Some(id)
+                    && (e.kind == "backup"
+                        || e.kind == "error"
+                        || e.message.to_ascii_lowercase().contains("reinicio")
+                        || e.message.to_ascii_lowercase().contains("programad")
+                        || e.message.to_ascii_lowercase().contains("pospuesto"))
+            })
+            .take(8)
+            .collect();
+        let run_rows: Vec<Div> = runs
+            .iter()
+            .map(|ev| {
+                let failed = ev.kind == "error" || ev.message.to_ascii_lowercase().contains("fall");
+                let color = if failed { red() } else { navy() };
+                let time = Local
+                    .timestamp_opt(ev.at, 0)
+                    .single()
+                    .map(|d| {
+                        if d.date_naive() == now.date_naive() {
+                            d.format("%H:%M").to_string()
+                        } else {
+                            d.format("%d/%m").to_string()
+                        }
+                    })
+                    .unwrap_or_default();
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .py(px(4.))
+                    .child(div().flex_none().w(px(38.)).font_family(MONO).text_size(fs(7.5)).text_color(rule()).child(time))
+                    .child(div().flex_none().mt(px(3.)).child(dot(color)))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(1.))
                             .flex_1()
-                            .child(div().font_family(MONO).text_size(fs(9.5)).text_color(ink()).child(label))
+                            .min_w(px(0.))
+                            .child(div().text_size(fs(9.)).font_weight(FontWeight::MEDIUM).text_color(ink_soft()).child(short_event_title(&ev.message)))
                             .child(
                                 div()
                                     .font_family(MONO)
-                                    .text_size(fs(8.))
-                                    .text_color(mute())
-                                    .child(format!("próxima: {} · {countdown}", next.format("%a %d %b %H:%M"))),
+                                    .text_size(fs(7.5))
+                                    .text_color(if failed { red() } else { mute() })
+                                    .child(if failed { "falló · revisa consola".to_string() } else { format!("ok · {}", ev.kind) }),
                             ),
                     )
-                    .child(pill(if enabled { "ACTIVA" } else { "PAUSADA" }, if enabled { ok_bg() } else { warn_bg() }, if enabled { navy() } else { mute() }))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("sched-toggle-{sid}")))
-                            .flex()
-                            .items_center()
-                            .w(px(38.))
-                            .h(px(20.))
-                            .rounded(px(10.))
-                            .bg(if enabled { navy() } else { rule_soft() })
-                            .cursor_pointer()
-                            .child(
-                                div()
-                                    .w(px(14.))
-                                    .h(px(14.))
-                                    .rounded(px(7.))
-                                    .bg(paper3())
-                                    .ml(if enabled { px(21.) } else { px(3.) }),
-                            )
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                                this.state.toggle_schedule(sid);
-                                this.state.toast_ok(if this.state.schedules.iter().any(|s| s.id == sid && s.enabled) { "Tarea activada" } else { "Tarea pausada" });
-                                cx.notify();
-                            })),
-                    )
-                    .child(btn_ghost(
-                        SharedString::from(format!("sched-run-{sid}")),
-                        "▶ Ejecutar ahora",
-                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.state.run_schedule_now(sid);
-                            let message = if this.state.running.contains_key(&id) || kind == ScheduleKind::Backup {
-                                "Tarea lanzada"
-                            } else {
-                                "La instancia no está en marcha"
-                            };
-                            this.state.toast_ok(message);
-                            cx.notify();
-                        }),
-                    ))
-                    .child(btn_ghost(
-                        SharedString::from(format!("sched-del-{sid}")),
-                        "Borrar",
-                        cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                            this.state.remove_schedule(sid);
-                            this.state.toast_ok("Tarea eliminada");
-                            cx.notify();
-                        }),
-                    ))
             })
             .collect();
 
-        let runs: Vec<&crate::state::Event> = self
-            .state
-            .events
-            .iter()
-            .filter(|e| e.instance_id == Some(id) && (e.kind == "backup" || e.message.to_ascii_lowercase().contains("reinicio") || e.message.to_ascii_lowercase().contains("programad")))
-            .take(8)
-            .collect();
-        let run_rows: Vec<Div> = runs
-            .iter()
-            .map(|ev| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .py(px(3.))
-                    .child(div().font_family(MONO).text_size(fs(7.5)).text_color(mute()).w(px(70.)).child(format!("{} {}", Local.timestamp_opt(ev.at, 0).single().map(|d| d.format("%d/%m").to_string()).unwrap_or_default(), crate::state::stamp_for(ev.at))))
-                    .child(dot(if ev.kind == "error" { red() } else { navy() }))
-                    .child(div().text_size(fs(9.)).text_color(ink_soft()).flex_1().child(ev.message.clone()))
-            })
-            .collect();
+        let mut left = div()
+            .id("sched-left")
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .child(next_bar);
+        if self.schedule_form_open {
+            left = left.child(form);
+        }
+        left = left.child(table);
+
+        let mut root_row = div().flex().flex_row().gap_3().flex_1().min_h(px(0.)).w_full().child(left);
+        if self.schedule_runs_open {
+            let rail = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .flex_none()
+                .w(px(236.))
+                .h_full()
+                .px(px(14.))
+                .py(px(12.))
+                .bg(paper2())
+                .border_l_1()
+                .border_color(rule())
+                .overflow_hidden()
+                .child(label_section("ÚLTIMAS EJECUCIONES"))
+                .when(run_rows.is_empty(), |d| {
+                    d.child(div().text_size(fs(9.)).text_color(mute()).child("Todavía no se ha ejecutado ninguna tarea."))
+                })
+                .children(run_rows)
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .p(px(10.))
+                        .rounded(px(4.))
+                        .bg(paper3())
+                        .border_1()
+                        .border_color(rule_soft())
+                        .child(eyebrow("LO PROPIO DE CUBEDECK", navy()))
+                        .child(
+                            div()
+                                .text_size(fs(9.))
+                                .text_color(ink_soft())
+                                .child("Si hay jugadores en una instancia de pruebas, el reinicio se pospone en vez de cortarlos."),
+                        ),
+                );
+            root_row = root_row.child(rail);
+        }
 
         div()
-            .id("sched-scroll")
             .flex()
             .flex_col()
             .gap_3()
             .flex_1()
             .min_h(px(0.))
             .w_full()
-            .overflow_y_scroll()
-            .child(form)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap_3()
-                    .w_full()
-                    .items_start()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .child(eyebrow(format!("TAREAS DE {} · {}", inst.name.to_uppercase(), mine.len()), navy()))
-                            .child(
-                                card()
-                                    .w_full()
-                                    .when(rows.is_empty(), |d| {
-                                        d.child(div().p(px(18.)).text_size(fs(10.)).text_color(mute()).child("Sin tareas programadas. Añade un reinicio o un backup con la hora y los días de la semana."))
-                                    })
-                                    .children(rows),
-                            ),
-                    )
-                    .child(
-                        card_pad()
-                            .w(px(260.))
-                            .flex_none()
-                            .gap_2()
-                            .child(label_section("ÚLTIMAS EJECUCIONES"))
-                            .when(run_rows.is_empty(), |d| {
-                                d.child(div().text_size(fs(9.)).text_color(mute()).child("Todavía no se ha ejecutado ninguna tarea."))
-                            })
-                            .children(run_rows)
-                            .child(hrule_soft())
-                            .child(div().text_size(fs(9.)).text_color(mute()).child("Nota: si hay jugadores en pruebas, el reinicio programado se pospone y queda anotado en Actividad. Un fallo queda reflejado aquí y en Actividad.")),
-                    ),
-            )
+            .child(header)
+            .child(root_row)
             .into_any_element()
     }
 
@@ -3385,4 +3682,13 @@ fn is_known_server_property(key: &str) -> bool {
             | "rcon.port"
             | "rcon.password"
     )
+}
+
+fn short_event_title(message: &str) -> String {
+    let trimmed = message.trim();
+    let mut out: String = trimmed.chars().take(42).collect();
+    if trimmed.chars().count() > 42 {
+        out.push('…');
+    }
+    out
 }
