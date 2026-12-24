@@ -18,6 +18,47 @@ use crate::state::format_bytes;
 use crate::theme::*;
 use model::State;
 
+/// Causa probable de una caída a partir de la última línea de error.
+fn diagnose_crash(last_error: &str) -> (&'static str, &'static str) {
+    let l = last_error.to_ascii_lowercase();
+    if l.contains("outofmemory") {
+        (
+            "Memoria insuficiente (OutOfMemoryError)",
+            "El servidor agotó el heap. Sube la memoria en Arranque o reduce view-distance, entidades o mods.",
+        )
+    } else if l.contains("unsupportedclassversion") {
+        (
+            "Java incompatible",
+            "El jar necesita una versión mayor de Java. Cambia el Java en Arranque o en Ajustes › Java.",
+        )
+    } else if l.contains("address already in use") || l.contains("failed to bind") {
+        (
+            "Puerto ocupado",
+            "Otro proceso usa el puerto. Asígnale otro en la pestaña Red o detén la instancia que lo ocupa.",
+        )
+    } else if l.contains("unable to access jarfile") {
+        (
+            "Falta el jar del servidor",
+            "El archivo jar no está en la carpeta de la instancia. Revisa el nombre del jar en Arranque.",
+        )
+    } else if l.contains("classnotfound") || l.contains("noclassdeffound") {
+        (
+            "Falta una dependencia o plugin",
+            "Un plugin no encontró una clase o librería. Revisa la pestaña Plugins y la consola.",
+        )
+    } else if l.contains("eula") {
+        (
+            "EULA no aceptado",
+            "Acepta el EULA de Mojang en eula.txt o desde el asistente de nueva instancia.",
+        )
+    } else {
+        (
+            "El proceso terminó con error",
+            "Revisa las últimas líneas de la consola para localizar la causa y vuelve a intentarlo.",
+        )
+    }
+}
+
 fn open_with_os(path: &Path, is_dir: bool) {
     #[cfg(windows)]
     {
@@ -81,7 +122,7 @@ impl CubeDeck {
         let subtabs = self.inst_sub_bar(&inst, cx);
         let header = self.inst_header(&inst, window, cx);
         let content: AnyElement = match self.inst_sub {
-            InstSub::Resumen => self.instance_summary_view(&inst, cx),
+            InstSub::Resumen => self.instance_summary_view(&inst, window, cx),
             InstSub::Consola => self.instance_console_view(&inst, cx),
             InstSub::Archivos => self.instance_files_view(&inst, cx),
             InstSub::Plugins => self.instance_plugins_view(&inst, window, cx),
@@ -284,7 +325,7 @@ impl CubeDeck {
     // Resumen
     // -----------------------------------------------------------------
 
-    fn instance_summary_view(&mut self, inst: &model::Instance, cx: &mut Context<Self>) -> AnyElement {
+    fn instance_summary_view(&mut self, inst: &model::Instance, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = inst.id;
         let root = self.state.root.clone().unwrap_or_default();
         let dir = ops::resolve_dir(&root, &inst.dir);
@@ -578,6 +619,126 @@ impl CubeDeck {
 
         let side = div().flex().flex_col().gap_3().w(px(260.)).flex_none().child(info_card).child(players_card).child(activity_card);
         let _ = cx;
+        // ---- Error y recuperación ----
+        let crash_card: AnyElement = if inst.state == State::Crashed {
+            let mut recent: Vec<&crate::state::LogLine> = self
+                .state
+                .log
+                .iter()
+                .filter(|l| l.instance_id == Some(id))
+                .rev()
+                .take(10)
+                .collect();
+            recent.reverse();
+            let last_error = self
+                .state
+                .log
+                .iter()
+                .rev()
+                .find(|l| l.instance_id == Some(id) && l.level == mc::Level::Error)
+                .map(|l| l.message.clone());
+            let (cause_title, cause_body) = diagnose_crash(last_error.as_deref().unwrap_or(""));
+            let stack_text = recent
+                .iter()
+                .map(|l| format!("{} {} {}", l.stamp, l.level.label(), l.message))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let log_lines: Vec<Div> = recent
+                .iter()
+                .map(|l| {
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .child(div().flex_none().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child(l.stamp.clone()))
+                        .child(div().flex_none().w(px(36.)).font_family(MONO).text_size(fs(8.)).text_color(level_color(l.level)).child(l.level.label()))
+                        .child(div().flex_1().font_family(MONO).text_size(fs(8.)).text_color(level_color(l.level)).child(l.message.clone()))
+                })
+                .collect();
+            card_pad()
+                .w_full()
+                .gap_2()
+                .border_color(red())
+                .when(true, |d| d.border_2())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .w_full()
+                        .child(eyebrow("ERROR Y RECUPERACIÓN · ÚLTIMO LOG", red()))
+                        .child(pill("CAÍDA", err_bg(), red())),
+                )
+                .child(
+                    div()
+                        .font_family(DISPLAY)
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(fs(15.))
+                        .text_color(ink())
+                        .child(cause_title),
+                )
+                .child(div().text_size(fs(10.)).text_color(ink_soft()).child(cause_body))
+                .when(!recent.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .w_full()
+                            .p(px(10.))
+                            .rounded(px(4.))
+                            .bg(console_bg())
+                            .border_1()
+                            .border_color(console_rule())
+                            .overflow_hidden()
+                            .children(log_lines),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(btn_primary(
+                            "crash-retry",
+                            "▶ Reintentar arranque",
+                            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                let outcome = this.state.try_start(id, true);
+                                this.apply_start_outcome(outcome, window, cx);
+                            }),
+                        ))
+                        .child(btn_secondary(
+                            "crash-console",
+                            "▤ Ver consola",
+                            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_instance(id, InstSub::Consola, window, cx);
+                            }),
+                        ))
+                        .child(btn_secondary(
+                            "crash-mark-stopped",
+                            "■ Marcar detenida",
+                            cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                this.state.stop_instance(id, false);
+                                this.state.toast_ok("Instancia marcada como detenida");
+                                cx.notify();
+                            }),
+                        ))
+                        .child(btn_secondary(
+                            "crash-copy",
+                            "⧉ Copiar stacktrace",
+                            cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(stack_text.clone()));
+                                this.state.toast_ok("Stacktrace copiado al portapapeles");
+                                cx.notify();
+                            })),
+                        ),
+                )
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
+
         div()
             .id("inst-summary-scroll")
             .flex()
@@ -587,6 +748,7 @@ impl CubeDeck {
             .min_h(px(0.))
             .w_full()
             .overflow_y_scroll()
+            .child(crash_card)
             .child(metrics)
             .child(chart)
             .child(div().flex().flex_row().gap_3().w_full().items_start().child(console_preview).child(side))
