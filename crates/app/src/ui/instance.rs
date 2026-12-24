@@ -2019,7 +2019,7 @@ impl CubeDeck {
                             })
                             .children(run_rows)
                             .child(hrule_soft())
-                            .child(div().text_size(fs(9.)).text_color(mute()).child("Nota: si hay jugadores en pruebas, el reinicio espera al momento de la tarea. Un fallo queda reflejado aquí y en Actividad.")),
+                            .child(div().text_size(fs(9.)).text_color(mute()).child("Nota: si hay jugadores en pruebas, el reinicio programado se pospone y queda anotado en Actividad. Un fallo queda reflejado aquí y en Actividad.")),
                     ),
             )
             .into_any_element()

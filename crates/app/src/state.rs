@@ -1041,7 +1041,18 @@ impl AppState {
                     self.spawn_backup(sched.instance_id, "auto");
                 }
                 ScheduleKind::Restart => {
-                    if self.running.contains_key(&sched.instance_id) {
+                    let players = self
+                        .running
+                        .get(&sched.instance_id)
+                        .map(|r| r.players.len())
+                        .unwrap_or(0);
+                    if players > 0 {
+                        self.log_event(
+                            Some(sched.instance_id),
+                            "warn",
+                            &format!("Reinicio de {name} pospuesto: hay {players} jugadores en pruebas"),
+                        );
+                    } else if self.running.contains_key(&sched.instance_id) {
                         self.log_event(Some(sched.instance_id), "info", &format!("Reinicio automático de {name}"));
                         self.stop_instance(sched.instance_id, true);
                     }
