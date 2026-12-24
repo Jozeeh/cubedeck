@@ -801,6 +801,7 @@ impl CubeDeck {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn console_panel_for(
         &mut self,
         inst: &model::Instance,
