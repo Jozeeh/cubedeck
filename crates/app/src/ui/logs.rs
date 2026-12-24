@@ -12,7 +12,7 @@ use super::home::state_color;
 use super::project::level_color;
 use super::widgets::*;
 use super::*;
-use crate::state::{level_for_kind, LogLine};
+use crate::state::LogLine;
 use crate::theme::*;
 use mc::Level;
 
@@ -54,7 +54,7 @@ impl CubeDeck {
     pub fn view_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let _ = window;
         let instances = self.state.board.instances.clone();
-        let filter_text = self.text(&Field::LogFilter);
+        let _filter_text = self.text(&Field::LogFilter);
 
         // Pills de instancia
         let mut pills: Vec<AnyElement> = Vec::new();
@@ -277,7 +277,7 @@ impl CubeDeck {
                 ));
             }
         }
-        groups.sort_by(|a, b| (b.1 + b.2).cmp(&(a.1 + a.2)));
+        groups.sort_by_key(|g| std::cmp::Reverse(g.1 + g.2));
         let group_rows: Vec<Div> = groups
             .iter()
             .take(5)

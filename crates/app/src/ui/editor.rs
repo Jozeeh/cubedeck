@@ -11,7 +11,6 @@ use super::home::provider_label;
 use super::widgets::*;
 use super::*;
 use crate::theme::*;
-use model::State;
 
 fn default_config_template(inst: &model::Instance) -> String {
     format!(

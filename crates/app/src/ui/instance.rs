@@ -2,14 +2,14 @@
 //! Archivos, Plugins, Backups, Programaciones, Red, Arranque y Actividad).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use chrono::{Local, TimeZone};
 use gpui::prelude::*;
 use gpui::{div, px, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
 
-use super::home::{kind_version, provider_label, state_color};
+use super::home::{kind_version, provider_label};
 use super::project::level_color;
 use super::widgets::*;
 use super::*;
@@ -767,7 +767,7 @@ impl CubeDeck {
         let base = ops::resolve_dir(&root, &inst.dir);
         let base = fs::canonicalize(&base).unwrap_or(base);
         let rel = self.files_rel.clone();
-        let dir = if rel.is_empty() { base.clone() } else { base.join(rel.replace('/', "\\")).join(rel.split('/').next().filter(|_| cfg!(not(windows))).unwrap_or("")) };
+        let _dir = if rel.is_empty() { base.clone() } else { base.join(rel.replace('/', "\\")).join(rel.split('/').next().filter(|_| cfg!(not(windows))).unwrap_or("")) };
         let dir = if rel.is_empty() {
             base.clone()
         } else {
@@ -855,7 +855,7 @@ impl CubeDeck {
                 let path_open_row = path_open.clone();
                 let path_rename = path.clone();
                 let path_delete = path.clone();
-                let dir_for_enter = path.clone();
+                let _dir_for_enter = path.clone();
                 let is_dir = *is_dir;
                 let size_text = if is_dir { "—".to_string() } else { format_bytes(*size) };
                 let icon = file_icon(name, is_dir);
@@ -1257,7 +1257,7 @@ impl CubeDeck {
         };
 
         let dir_for_open = dir.clone();
-        let dir_for_reload = dir.clone();
+        let _dir_for_reload = dir.clone();
         div()
             .flex()
             .flex_col()

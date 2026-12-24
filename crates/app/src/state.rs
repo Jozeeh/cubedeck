@@ -4,12 +4,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use chrono::{Local, TimeZone};
 use mc::Level;
-use model::{Board, Instance, Project, Settings, State};
+use model::{Board, Instance, Project, State};
 use proc::Process;
 use schedule::{Schedule, ScheduleKind};
 pub use store::Event;
@@ -422,7 +422,7 @@ impl AppState {
 
         let memory = req
             .memory_mb
-            .clamp(256, self.board.settings.max_memory_mb.max(256).min(131_072));
+            .clamp(256, self.board.settings.max_memory_mb.clamp(256, 131_072));
         let existing_names: Vec<String> = self.board.instances.iter().map(|i| i.name.clone()).collect();
         let instance = Instance {
             id: 0,
@@ -479,7 +479,7 @@ impl AppState {
     }
 
     pub fn import_instance(&mut self, folder: &Path) -> Result<i64, String> {
-        let root = self.root.clone().ok_or("sin carpeta raíz")?;
+        let _root = self.root.clone().ok_or("sin carpeta raíz")?;
         if !folder.is_dir() {
             return Err("La carpeta elegida no existe.".into());
         }
@@ -1091,11 +1091,8 @@ impl AppState {
         for id in &ids {
             let mut lines = Vec::new();
             if let Some(run) = self.running.get(id) {
-                loop {
-                    match run.process.try_recv() {
-                        Ok(line) => lines.push(line),
-                        Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
-                    }
+                while let Ok(line) = run.process.try_recv() {
+                    lines.push(line);
                 }
             }
             for line in lines {
@@ -1112,11 +1109,7 @@ impl AppState {
         }
 
         // 2. Resultados de hilos en segundo plano.
-        loop {
-            let message = match self.bg_rx.try_recv() {
-                Ok(m) => m,
-                Err(_) => break,
-            };
+        while let Ok(message) = self.bg_rx.try_recv() {
             changed = true;
             match message {
                 BgResult::DownloadDone { instance_id, result } => {
@@ -1224,6 +1217,12 @@ impl AppState {
             }
         }
         changed
+    }
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

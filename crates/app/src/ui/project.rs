@@ -1,16 +1,15 @@
 //! Vista de proyecto: cabecera, sub-pestañas y biblioteca de plugins compartida.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui::{div, px, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
 
-use super::home::{kind_version, provider_label, relative_time, state_color};
+use super::home::{kind_version, provider_label, state_color};
 use super::widgets::*;
 use crate::state::stamp_for;
 use super::*;
-use crate::schedule::ScheduleKind;
 use crate::state::StartOutcome;
 use crate::theme::*;
 use model::State;

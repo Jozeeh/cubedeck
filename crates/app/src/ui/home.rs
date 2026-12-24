@@ -249,7 +249,7 @@ impl CubeDeck {
                     project.description.clone()
                 };
                 let tag_el: Vec<Div> = {
-                    let mut v: Vec<Div> = tags.into_iter().map(|t| chip(t)).collect();
+                    let mut v: Vec<Div> = tags.into_iter().map(chip).collect();
                     if v.is_empty() {
                         v.push(chip("vacío"));
                     }
@@ -370,7 +370,7 @@ impl CubeDeck {
         // ---- Instancias sueltas ----
         let loose = self.state.board.loose_instances().into_iter().cloned().collect::<Vec<_>>();
         let loose_count = loose.len();
-        let running_loose = loose.iter().filter(|i| i.state == State::Running).count();
+        let _running_loose = loose.iter().filter(|i| i.state == State::Running).count();
         let loose_rows: Vec<AnyElement> = loose
             .iter()
             .map(|inst| {
@@ -562,9 +562,9 @@ impl CubeDeck {
                 .count();
             rows.push(kv_row("Instancias con jar", format!("{jar_ok} / {total_instances}")));
             rows.push(kv_row("Java detectados", format!("{}", self.state.javas.len())));
-            if let Some(task) = self.state.schedules.iter().next() {
+            if let Some(task) = self.state.schedules.first() {
                 let n = self.state.schedules.len();
-                rows.push(kv_row(&format!("Programaciones activas"), format!("{n} · {task}", task = task.time_label())));
+                rows.push(kv_row("Programaciones activas", format!("{n} · {task}", task = task.time_label())));
             }
             rows.into_iter().map(|d| d.into_any_element()).collect()
         };
@@ -646,7 +646,7 @@ impl CubeDeck {
                 if !targets.is_empty() {
                     rows.push(
                         div().flex().flex_wrap().gap_1().pt(px(2.)).children(
-                            targets.into_iter().take(3).map(|t| chip(t)).collect::<Vec<_>>(),
+                            targets.into_iter().take(3).map(chip).collect::<Vec<_>>(),
                         ),
                     );
                 }
@@ -704,12 +704,13 @@ impl CubeDeck {
             .child(bottom);
 
         // ---- Rail ----
-        let mut actions: Vec<(&'static str, &'static str, &'static str, usize)> = Vec::new();
-        actions.push(("＋", "Crear proyecto", "Agrupa varias instancias", 0));
-        actions.push(("▤", "Crear instancia", "Elige tipo, versión y puerto", 1));
-        actions.push(("⧉", "Duplicar instancia", "Copia su carpeta", 2));
-        actions.push(("⇩", "Importar instancia", "Desde una carpeta", 3));
-        actions.push(("⬡", "Añadir plugin", "Al proyecto o instancia activa", 4));
+        let actions: Vec<(&'static str, &'static str, &'static str, usize)> = vec![
+            ("＋", "Crear proyecto", "Agrupa varias instancias", 0),
+            ("▤", "Crear instancia", "Elige tipo, versión y puerto", 1),
+            ("⧉", "Duplicar instancia", "Copia su carpeta", 2),
+            ("⇩", "Importar instancia", "Desde una carpeta", 3),
+            ("⬡", "Añadir plugin", "Al proyecto o instancia activa", 4),
+        ];
 
         let action_rows: Vec<AnyElement> = actions
             .into_iter()

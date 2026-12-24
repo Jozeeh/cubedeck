@@ -11,12 +11,12 @@ pub mod settings;
 pub mod widgets;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, px, relative, rgba, rgb, AnyElement, App, ClickEvent, Context, Div, FocusHandle,
+    div, px, rgba, rgb, AnyElement, App, ClickEvent, Context, Div, FocusHandle,
     FontWeight, KeyDownEvent, MouseButton, Render, ScrollHandle, SharedString, Task, Window,
     WindowBounds, WindowOptions, TitlebarOptions, Bounds, size,
 };
@@ -25,7 +25,7 @@ use crate::ops::{self, Warning};
 use crate::schedule::ScheduleKind;
 use crate::state::{AppState, NewInstanceRequest, StartOutcome, APP_VERSION};
 use crate::theme::*;
-use model::{Instance, Project, State};
+use model::{Instance, State};
 use widgets::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -500,8 +500,6 @@ impl CubeDeck {
             "escape" => {
                 if self.modal.is_some() {
                     self.close_modal(cx);
-                } else if multiline {
-                    self.focus_field = None;
                 } else {
                     self.focus_field = None;
                 }
@@ -548,11 +546,10 @@ impl CubeDeck {
             Field::ModalInput => self.confirm_prompt(cx),
             Field::ConsoleInput => self.send_console_input(window, cx),
             Field::Search => self.open_first_search_result(cx),
-            Field::ProjectName | Field::ProjectDesc => {
-                if self.active == Tab::Project(0) {
+            Field::ProjectName | Field::ProjectDesc
+                if self.active == Tab::Project(0) => {
                     // no-op; el botón Guardar del proyecto hace el cambio
                 }
-            }
             _ => {}
         }
     }
@@ -708,9 +705,7 @@ impl CubeDeck {
     }
 
     pub fn activate_project(&mut self, id: i64, sub: ProjectSub, cx: &mut Context<Self>) {
-        if self.active_project != Some(id) {
-            self.project_sub = sub;
-        } else if self.active != Tab::Project(id) {
+        if self.active_project != Some(id) || self.active != Tab::Project(id) {
             self.project_sub = sub;
         }
         self.tabs.retain(|t| !matches!(t, Tab::Project(p) if *p != id));

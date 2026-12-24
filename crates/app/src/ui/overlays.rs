@@ -5,11 +5,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui::{div, px, AnyElement, ClickEvent, Context, Div, FontWeight, MouseButton, SharedString, Window};
+use gpui::{div, px, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
 
 use super::*;
 use crate::theme::*;
-use widgets::*;
 
 impl CubeDeck {
     /// Campo de texto de una línea controlado por `Field`.
@@ -167,7 +166,7 @@ impl CubeDeck {
         Some(card)
     }
 
-    fn modal_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn modal_new_project(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let name_input = self.render_input(Field::NewProjectName, "aurora-network", 0., false, cx);
         let desc_input = self.render_input(Field::NewProjectDesc, "Descripción corta del proyecto", 0., false, cx);
         div()
@@ -248,7 +247,7 @@ impl CubeDeck {
         cx.notify();
     }
 
-    fn modal_confirm_exit(&mut self, live: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn modal_confirm_exit(&mut self, live: usize, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let stop_all = self.state.board.settings.stop_all_on_close;
         div()
             .flex()
@@ -306,7 +305,7 @@ impl CubeDeck {
             ))
     }
 
-    fn modal_confirm_start(&mut self, instance_id: i64, warnings: Vec<Warning>, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn modal_confirm_start(&mut self, instance_id: i64, warnings: Vec<Warning>, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let name = self.instance_name(instance_id);
         let rows = warnings.iter().map(|w| {
             div()
@@ -612,7 +611,7 @@ impl CubeDeck {
                 }
             }
             PromptAction::DeployTarget => {
-                let path = PathBuf::from(&value);
+                let _path = PathBuf::from(&value);
                 if !self.state.prefs.deploy_targets.iter().any(|t| t == &value) {
                     self.state.prefs.deploy_targets.push(value.clone());
                     self.state.persist_prefs();
@@ -644,7 +643,7 @@ impl CubeDeck {
         out
     }
 
-    fn modal_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn modal_search(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let results = self.search_results();
         let rows: Vec<AnyElement> = results
             .iter()
@@ -771,7 +770,7 @@ impl CubeDeck {
             ))
     }
 
-    fn modal_pick_instance(&mut self, deploy: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn modal_pick_instance(&mut self, deploy: bool, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let instances = self.state.board.instances.clone();
         let rows: Vec<AnyElement> = instances
             .iter()
@@ -975,11 +974,7 @@ impl CubeDeck {
         let own_jar = if self.wizard.jar_tab == 1 { self.wizard.own_jar.clone() } else { None };
         let kind = self.wizard.kind.clone();
         let req = NewInstanceRequest {
-            name: if own_jar.is_some() && self.wizard.jar_tab == 1 && version.is_empty() {
-                name
-            } else {
-                name
-            },
+            name,
             kind,
             version: if own_jar.is_some() { String::new() } else { version.clone() },
             build: if own_jar.is_some() { None } else { build },
@@ -1006,7 +1001,7 @@ impl CubeDeck {
         cx.notify();
     }
 
-    fn modal_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn modal_wizard(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let step = self.wizard.step;
         let step_titles = ["Tipo y versión", "Java, memoria y puerto", "Carpeta y plugins"];
         let title_text = step_titles[(step as usize).saturating_sub(1).min(2)];
@@ -1443,7 +1438,6 @@ impl CubeDeck {
             .javas
             .iter()
             .take(6)
-            .cloned()
             .map(|j| {
                 let path = j.path.clone();
                 let label = j.label();
@@ -1596,7 +1590,7 @@ impl CubeDeck {
             )
     }
 
-    fn wizard_step_three(&mut self, cx: &mut Context<Self>) -> Div {
+    fn wizard_step_three(&mut self, _cx: &mut Context<Self>) -> Div {
         let destination = self.wizard_destination();
         let name = self.text(&Field::WizardName);
         let slug = ops::slugify(&name);

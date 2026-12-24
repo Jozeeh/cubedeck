@@ -7,7 +7,6 @@ use gpui::{div, px, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, Share
 use super::widgets::*;
 use super::*;
 use crate::theme::*;
-use crate::theme::TABS_H as _;
 
 const SECTION_ICONS: [&str; 8] = ["▦", "◈", "▤", "⬡", "≡", "⇪", "▶", "↻"];
 
@@ -461,7 +460,6 @@ impl CubeDeck {
             .javas
             .iter()
             .take(12)
-            .cloned()
             .map(|j| {
                 let path = j.path.clone();
                 let in_use = current.eq_ignore_ascii_case(&j.path);
