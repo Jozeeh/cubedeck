@@ -20,6 +20,15 @@ fn default_config_template(inst: &model::Instance) -> String {
     )
 }
 
+/// Convierte los saltos de línea del texto al fin de línea configurado.
+fn apply_eol(text: &str, eol: &str) -> String {
+    if crate::prefs::normalize_eol(eol) == "crlf" {
+        text.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        text.replace("\r\n", "\n")
+    }
+}
+
 fn supported_file(path: &std::path::Path) -> bool {
     !matches!(cfg::extension(path), cfg::Format::Unknown)
 }
@@ -59,6 +68,7 @@ impl CubeDeck {
             instance_id: Some(instance_id),
             path: Some(path),
             saved: text.clone(),
+            last_error: None,
         };
         self.inputs.insert(Field::Editor, InputBuf::new(text));
         self.focus_field = Some(Field::Editor);
@@ -85,6 +95,7 @@ impl CubeDeck {
             .unwrap_or_else(|| "archivo".into());
         match cfg::check_path(&path, &text) {
             Err(e) => {
+                self.editor.last_error = Some(e.to_string());
                 let message = format!("No se guardó {file_name}: {e}");
                 self.state.toast_err(message);
                 cx.notify();
@@ -94,9 +105,11 @@ impl CubeDeck {
                 if let Some(parent) = path.parent() {
                     let _ = fs::create_dir_all(parent);
                 }
-                match fs::write(&path, text.as_bytes()) {
+                let out = apply_eol(&text, &self.state.prefs.editor_eol);
+                match fs::write(&path, out.as_bytes()) {
                     Ok(()) => {
                         self.editor.saved = text;
+                        self.editor.last_error = None;
                         self.state.log_event(
                             self.editor.instance_id,
                             "info",
@@ -113,6 +126,29 @@ impl CubeDeck {
                     }
                 }
             }
+        }
+    }
+
+    /// Guardado automático silencioso tras editar, si está activado y el
+    /// contenido es válido.
+    pub fn autosave_editor(&mut self) {
+        if !self.state.prefs.editor_autosave {
+            return;
+        }
+        let Some(path) = self.editor.path.clone() else {
+            return;
+        };
+        let text = self.text(&Field::Editor);
+        if text == self.editor.saved {
+            return;
+        }
+        if cfg::check_path(&path, &text).is_err() {
+            return;
+        }
+        let out = apply_eol(&text, &self.state.prefs.editor_eol);
+        if fs::write(&path, out.as_bytes()).is_ok() {
+            self.editor.saved = text;
+            self.editor.last_error = None;
         }
     }
 
@@ -248,8 +284,17 @@ impl CubeDeck {
             ));
         };
         let text = self.text(&Field::Editor);
-        let validation = cfg::check_path(&path, &text);
-        let error_line = validation.as_ref().err().and_then(|e| e.line);
+        let validation: Option<Result<usize, cfg::ConfigError>> = if self.state.prefs.editor_validate_live {
+            Some(cfg::check_path(&path, &text))
+        } else if let Some(err) = self.editor.last_error.clone() {
+            Some(Err(cfg::ConfigError::new(None, err)))
+        } else {
+            None
+        };
+        let error_line = validation
+            .as_ref()
+            .and_then(|v| v.as_ref().err())
+            .and_then(|e| e.line);
         let dirty = self.editor_dirty();
         let file_name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let format = cfg::extension(&path);
@@ -422,14 +467,18 @@ impl CubeDeck {
                     .text_color(mute())
                     .child(format!(
                         "{line_count} líneas · {} claves · Ctrl+S guarda · Ctrl+V pega",
-                        validation.as_ref().map(|k| k.to_string()).unwrap_or_else(|_| "?".into())
+                        validation
+                            .as_ref()
+                            .and_then(|v| v.as_ref().ok())
+                            .map(|k| k.to_string())
+                            .unwrap_or_else(|| "?".into())
                     ))
                     .child(format!("cursor: byte {}", self.inputs.get(&Field::Editor).map(|b| b.cursor).unwrap_or(0))),
             );
 
         // Panel de validación
         let (badge, box_el): (Div, Div) = match &validation {
-            Ok(keys) => (
+            Some(Ok(keys)) => (
                 pill("VÁLIDO", ok_bg(), navy()),
                 div()
                     .flex()
@@ -444,7 +493,7 @@ impl CubeDeck {
                     .child(div().font_family(MONO).text_size(fs(8.5)).text_color(navy()).child(format!("✓ {keys} claves · sin errores de sintaxis")))
                     .child(div().text_size(fs(9.)).text_color(ink_soft()).child("El archivo se puede guardar. Al guardar se escribe en disco y se registra el evento.")),
             ),
-            Err(e) => (
+            Some(Err(e)) => (
                 pill("1 ERROR", err_bg(), red()),
                 div()
                     .flex()
@@ -461,6 +510,21 @@ impl CubeDeck {
                         None => e.message.clone(),
                     }))
                     .child(div().text_size(fs(9.)).text_color(ink_soft()).child("Guardar está bloqueado hasta corregir el error: no se escribe nada en disco.")),
+            ),
+            None => (
+                pill("SIN VALIDAR", warn_bg(), amber()),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .w_full()
+                    .p(px(10.))
+                    .rounded(px(4.))
+                    .bg(warn_bg())
+                    .border_1()
+                    .border_color(rule())
+                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(ink_soft()).child("Validación en vivo desactivada"))
+                    .child(div().text_size(fs(9.)).text_color(mute()).child("El archivo se validará al guardar (Ctrl+S). Si hay un error, se mostrará aquí y no se escribirá nada.")),
             ),
         };
         let reload_path = path.clone();

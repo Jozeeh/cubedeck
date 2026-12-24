@@ -357,8 +357,10 @@ impl AppState {
 
     fn push_log(&mut self, line: LogLine) -> bool {
         self.log.push(line);
-        if self.log.len() > 8000 {
-            let drop = self.log.len() - 7000;
+        let cap = crate::prefs::clamp_console_buffer(self.prefs.console_buffer) as usize;
+        if self.log.len() > cap {
+            let drop = self.log.len() - cap + 500;
+            let drop = drop.min(self.log.len());
             self.log.drain(0..drop);
         }
         true
@@ -1147,6 +1149,25 @@ impl AppState {
         } else if was_stopping {
             self.set_state(instance_id, State::Stopped);
             self.log_event(Some(instance_id), "stop", &format!("{} detenida", inst.name));
+            if self.prefs.save_session_on_stop {
+                if let Some(root) = self.root.clone() {
+                    let dir = root.join("logs");
+                    let _ = fs::create_dir_all(&dir);
+                    let file = format!(
+                        "session-{}-{}.log",
+                        ops::slugify(&inst.name),
+                        Local::now().format("%Y%m%d-%H%M%S")
+                    );
+                    let path = dir.join(&file);
+                    let mut text = String::new();
+                    for line in self.log.iter().filter(|l| l.instance_id == Some(instance_id)) {
+                        text.push_str(&format!("{} {} {}\n", line.stamp, line.level.label(), line.message));
+                    }
+                    if fs::write(&path, text).is_ok() {
+                        self.log_event(Some(instance_id), "info", &format!("Sesión guardada: {file}"));
+                    }
+                }
+            }
         } else {
             self.set_state(instance_id, State::Crashed);
             let mut text = String::new();

@@ -820,6 +820,21 @@ impl CubeDeck {
                 let path = j.path.clone();
                 let in_use = current.eq_ignore_ascii_case(&j.path);
                 let label = j.label();
+                let using = self
+                    .state
+                    .board
+                    .instances
+                    .iter()
+                    .filter(|i| {
+                        let jp = if i.java.trim().is_empty() {
+                            self.state.board.settings.default_java.as_str()
+                        } else {
+                            i.java.as_str()
+                        };
+                        jp.eq_ignore_ascii_case(&j.path)
+                            || (jp.eq_ignore_ascii_case("java") && j.source == "PATH")
+                    })
+                    .count();
                 div()
                     .flex()
                     .items_center()
@@ -839,6 +854,13 @@ impl CubeDeck {
                             .min_w(px(0.))
                             .child(div().text_size(fs(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(label))
                             .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(j.path.clone())),
+                    )
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(fs(8.))
+                            .text_color(mute())
+                            .child(format!("{using} inst.")),
                     )
                     .child(chip(j.source.clone()))
                     .when(in_use, |d| d.child(pill("EN USO", ok_bg(), navy())))
@@ -877,14 +899,40 @@ impl CubeDeck {
                             .border_b_1()
                             .border_color(rule_soft())
                             .child(label_section(format!("JAVA DETECTADO · {detected} INSTALACIONES")))
-                            .child(btn_secondary(
-                                "java-refresh",
-                                "↻ Volver a detectar",
-                                cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    this.state.refresh_javas();
-                                    cx.notify();
-                                }),
-                            )),
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(btn_secondary(
+                                        "java-add-manual",
+                                        "＋ Añadir java.exe…",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            this.pick_file("Añadir Java", cx, |this, path, _cx| {
+                                                if let Some(install) = crate::java::probe_java(&path, "Manual") {
+                                                    if !this.state.javas.iter().any(|j| j.path.eq_ignore_ascii_case(&install.path)) {
+                                                        this.state.javas.push(install.clone());
+                                                    }
+                                                    this.state.javas.sort_by(|a, b| b.major.cmp(&a.major).then_with(|| a.vendor.cmp(&b.vendor)));
+                                                    this.state.board.settings.default_java = install.path.clone();
+                                                    this.state.persist_settings();
+                                                    this.sync_settings_inputs();
+                                                    this.state.toast_ok(format!("Java añadido: {}", install.label()));
+                                                } else {
+                                                    this.state.toast_err("No se pudo ejecutar java -version en ese archivo.");
+                                                }
+                                            });
+                                        }),
+                                    ))
+                                    .child(btn_secondary(
+                                        "java-refresh",
+                                        "↻ Volver a detectar",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            this.state.refresh_javas();
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
                     )
                     .when(java_rows.is_empty(), |d| {
                         d.child(div().p(px(16.)).text_size(fs(10.)).text_color(mute()).child("No se detectó ningún Java en PATH, JAVA_HOME ni Program Files (Temurin, GraalVM, Oracle…). Instala un JDK o escribe la ruta completa abajo."))
@@ -1048,6 +1096,91 @@ impl CubeDeck {
                     )
                     .child(div().text_size(fs(9.)).text_color(mute()).child("El editor abre config.yml de la instancia activa y los config.yml de sus plugins. Valida con cfg al guardar: si hay un error muestra la línea y no escribe el archivo.")),
             )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("COMPORTAMIENTO DEL EDITOR"))
+                    .child(self.settings_toggle(
+                        "Validar mientras se escribe",
+                        "muestra errores y avisos en vivo; si se desactiva, se valida al guardar",
+                        self.state.prefs.editor_validate_live,
+                        "toggle-editor-live",
+                        cx,
+                        |this| this.state.prefs.editor_validate_live = !this.state.prefs.editor_validate_live,
+                    ))
+                    .child(self.settings_toggle(
+                        "Guardado automático",
+                        "guarda el archivo en cada cambio si la validación es correcta",
+                        self.state.prefs.editor_autosave,
+                        "toggle-editor-autosave",
+                        cx,
+                        |this| this.state.prefs.editor_autosave = !this.state.prefs.editor_autosave,
+                    ))
+                    .child({
+                        let eol = crate::prefs::normalize_eol(&self.state.prefs.editor_eol);
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .py(px(10.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(div().text_size(fs(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child("Fin de línea al guardar"))
+                                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("LF (Unix) o CRLF (Windows)")),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id("eol-lf")
+                                            .px(px(10.))
+                                            .py(px(4.))
+                                            .rounded(px(4.))
+                                            .border_1()
+                                            .border_color(if eol == "lf" { navy() } else { rule_soft() })
+                                            .bg(if eol == "lf" { ok_bg() } else { paper3() })
+                                            .font_family(MONO)
+                                            .text_size(fs(8.5))
+                                            .text_color(if eol == "lf" { navy() } else { ink_soft() })
+                                            .cursor_pointer()
+                                            .child("LF")
+                                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                                this.state.prefs.editor_eol = "lf".into();
+                                                this.state.persist_prefs();
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("eol-crlf")
+                                            .px(px(10.))
+                                            .py(px(4.))
+                                            .rounded(px(4.))
+                                            .border_1()
+                                            .border_color(if eol == "crlf" { navy() } else { rule_soft() })
+                                            .bg(if eol == "crlf" { ok_bg() } else { paper3() })
+                                            .font_family(MONO)
+                                            .text_size(fs(8.5))
+                                            .text_color(if eol == "crlf" { navy() } else { ink_soft() })
+                                            .cursor_pointer()
+                                            .child("CRLF")
+                                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                                this.state.prefs.editor_eol = "crlf".into();
+                                                this.state.persist_prefs();
+                                                cx.notify();
+                                            })),
+                                    ),
+                            )
+                    })
+            )
     }
 
     fn settings_deploy(&mut self, cx: &mut Context<Self>) -> Div {
@@ -1155,16 +1288,19 @@ impl CubeDeck {
 
     fn settings_console(&mut self, cx: &mut Context<Self>) -> Div {
         let autoscroll = self.state.prefs.console_autoscroll;
+        let default_split = self.state.prefs.console_default_split;
+        let save_session = self.state.prefs.save_session_on_stop;
+        let buffer = crate::prefs::clamp_console_buffer(self.state.prefs.console_buffer);
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_3()
             .w_full()
             .child(
                 card_pad()
                     .w_full()
                     .gap_1()
-                    .child(label_section("CONSOLA"))
+                    .child(label_section("SALIDA"))
                     .child(self.settings_toggle(
                         "Seguir la salida automáticamente",
                         "al llegar líneas nuevas la consola baja al final",
@@ -1176,8 +1312,90 @@ impl CubeDeck {
                             this.state.persist_prefs();
                         },
                     ))
-                    .child(div().pt(px(4.)).text_size(fs(9.5)).text_color(mute()).child("La consola guarda hasta 8000 líneas en memoria por sesión. Los eventos de Cubedeck se persisten en SQLite y el log unificado se puede exportar a <raíz>/logs/session-*.log."))
-                    .child(div().text_size(fs(9.5)).text_color(mute()).child("El lector de consola usa stdout, stderr y stdin del proceso Java; los comandos se envían con Enter desde la vista Consola.")),
+                    .child(self.settings_toggle(
+                        "Vista dividida por defecto",
+                        "al abrir la consola de una instancia se abre con un segundo panel si hay más instancias",
+                        default_split,
+                        "toggle-console-split",
+                        cx,
+                        |this| {
+                            this.state.prefs.console_default_split = !this.state.prefs.console_default_split;
+                            this.state.persist_prefs();
+                        },
+                    ))
+                    .child(self.settings_toggle(
+                        "Guardar la sesión al detener",
+                        "escribe <raíz>/logs/session-<instancia>-<fecha>.log al detener una instancia",
+                        save_session,
+                        "toggle-console-session",
+                        cx,
+                        |this| {
+                            this.state.prefs.save_session_on_stop = !this.state.prefs.save_session_on_stop;
+                            this.state.persist_prefs();
+                        },
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .py(px(10.))
+                            .border_b_1()
+                            .border_color(rule_soft())
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(div().text_size(fs(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child("Líneas guardadas en memoria"))
+                                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("búfer del log unificado (1 000–50 000 líneas)")),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(btn_secondary(
+                                        "console-buffer-minus",
+                                        "−",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            let next = crate::prefs::clamp_console_buffer(this.state.prefs.console_buffer.saturating_sub(1000));
+                                            this.state.prefs.console_buffer = next;
+                                            this.state.persist_prefs();
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .justify_center()
+                                            .w(px(60.))
+                                            .font_family(MONO)
+                                            .text_size(fs(11.))
+                                            .text_color(ink())
+                                            .child(buffer.to_string()),
+                                    )
+                                    .child(btn_secondary(
+                                        "console-buffer-plus",
+                                        "＋",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            let next = crate::prefs::clamp_console_buffer(this.state.prefs.console_buffer.saturating_add(1000));
+                                            this.state.prefs.console_buffer = next;
+                                            this.state.persist_prefs();
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
+                    ),
+            )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("COMANDOS Y COLORES"))
+                    .child(div().text_size(fs(9.5)).text_color(ink_soft()).child("Los comandos se envían con Enter o con el botón «Enviar ↵». El historial de cada instancia se recorre con ↑ y ↓ en el campo de comando."))
+                    .child(div().text_size(fs(9.5)).text_color(mute()).child("INFO, WARN y ERROR se colorean en la consola y en el log unificado; los stacktraces y errores se muestran atenuados o en rojo según su nivel.")),
             )
     }
 
@@ -1219,6 +1437,86 @@ impl CubeDeck {
                                     .child(status),
                             ),
                     ),
+            )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("CANAL Y COMPROBACIÓN"))
+                    .child(self.settings_toggle(
+                        "Comprobar al abrir",
+                        "consulta GitHub en segundo plano al iniciar CubeDeck",
+                        self.state.prefs.check_updates_on_start,
+                        "toggle-updates-start",
+                        cx,
+                        |this| {
+                            this.state.prefs.check_updates_on_start = !this.state.prefs.check_updates_on_start;
+                            this.state.persist_prefs();
+                        },
+                    ))
+                    .child({
+                        let channel = crate::prefs::normalize_channel(&self.state.prefs.update_channel);
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .py(px(10.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(div().text_size(fs(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child("Canal de actualizaciones"))
+                                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("preferencia local; se guarda en prefs.txt (update_channel)")),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id("channel-estable")
+                                            .px(px(10.))
+                                            .py(px(4.))
+                                            .rounded(px(4.))
+                                            .border_1()
+                                            .border_color(if channel == "estable" { navy() } else { rule_soft() })
+                                            .bg(if channel == "estable" { ok_bg() } else { paper3() })
+                                            .font_family(MONO)
+                                            .text_size(fs(8.5))
+                                            .text_color(if channel == "estable" { navy() } else { ink_soft() })
+                                            .cursor_pointer()
+                                            .child("Estable")
+                                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                                this.state.prefs.update_channel = "estable".into();
+                                                this.state.persist_prefs();
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("channel-beta")
+                                            .px(px(10.))
+                                            .py(px(4.))
+                                            .rounded(px(4.))
+                                            .border_1()
+                                            .border_color(if channel == "beta" { navy() } else { rule_soft() })
+                                            .bg(if channel == "beta" { ok_bg() } else { paper3() })
+                                            .font_family(MONO)
+                                            .text_size(fs(8.5))
+                                            .text_color(if channel == "beta" { navy() } else { ink_soft() })
+                                            .cursor_pointer()
+                                            .child("Beta")
+                                            .on_click(cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                                this.state.prefs.update_channel = "beta".into();
+                                                this.state.persist_prefs();
+                                                cx.notify();
+                                            })),
+                                    ),
+                            )
+                    })
             )
             .child(
                 card_pad()

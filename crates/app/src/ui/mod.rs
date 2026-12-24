@@ -201,6 +201,7 @@ pub struct EditorState {
     pub instance_id: Option<i64>,
     pub path: Option<PathBuf>,
     pub saved: String,
+    pub last_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -376,10 +377,13 @@ pub struct CubeDeck {
 
 impl CubeDeck {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let state = AppState::new();
+        let mut state = AppState::new();
         set_ui_scale(state.prefs.ui_scale);
         set_text_scale(state.prefs.text_scale);
         crate::theme::apply_theme(&state.prefs.theme);
+        if state.prefs.check_updates_on_start {
+            state.spawn_update_check();
+        }
         let task = cx.spawn(async move |this, cx| loop {
             cx.background_executor()
                 .timer(Duration::from_millis(150))
@@ -594,13 +598,7 @@ impl CubeDeck {
             return;
         }
         if field == Field::Editor {
-            let text = self.text(&Field::Editor);
-            if let (Some(path), Some(id)) = (self.editor.path.clone(), self.editor.instance_id) {
-                if let Err(err) = cfg::check_path(&path, &text) {
-                    let _ = id;
-                    let _ = err;
-                }
-            }
+            self.autosave_editor();
         }
         cx.notify();
     }
@@ -881,6 +879,9 @@ impl CubeDeck {
             self.tabs.push(Tab::Instance(id));
         }
         self.active = Tab::Instance(id);
+        if sub == InstSub::Consola {
+            self.console_split = self.state.prefs.console_default_split;
+        }
         self.focus_field = if sub == InstSub::Consola {
             Some(Field::ConsoleInput)
         } else {

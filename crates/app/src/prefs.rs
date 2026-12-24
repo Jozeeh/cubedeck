@@ -17,6 +17,14 @@ pub struct Prefs {
     pub backup_before_deploy: bool,
     pub remove_jar_after_copy: bool,
     pub backup_retention: u32,
+    pub check_updates_on_start: bool,
+    pub update_channel: String,
+    pub editor_autosave: bool,
+    pub editor_eol: String,
+    pub editor_validate_live: bool,
+    pub console_buffer: u32,
+    pub console_default_split: bool,
+    pub save_session_on_stop: bool,
 }
 
 impl Default for Prefs {
@@ -34,7 +42,38 @@ impl Default for Prefs {
             backup_before_deploy: true,
             remove_jar_after_copy: false,
             backup_retention: 10,
+            check_updates_on_start: true,
+            update_channel: "estable".to_string(),
+            editor_autosave: false,
+            editor_eol: "lf".to_string(),
+            editor_validate_live: true,
+            console_buffer: 8000,
+            console_default_split: false,
+            save_session_on_stop: false,
         }
+    }
+}
+
+pub const CONSOLE_BUFFER_MIN: u32 = 1000;
+pub const CONSOLE_BUFFER_MAX: u32 = 50_000;
+
+pub fn clamp_console_buffer(value: u32) -> u32 {
+    value.clamp(CONSOLE_BUFFER_MIN, CONSOLE_BUFFER_MAX)
+}
+
+pub fn normalize_eol(value: &str) -> String {
+    if value.eq_ignore_ascii_case("crlf") {
+        "crlf".to_string()
+    } else {
+        "lf".to_string()
+    }
+}
+
+pub fn normalize_channel(value: &str) -> String {
+    if value.eq_ignore_ascii_case("beta") {
+        "beta".to_string()
+    } else {
+        "estable".to_string()
     }
 }
 
@@ -158,6 +197,19 @@ pub fn parse_prefs(text: &str) -> Prefs {
                     .map(clamp_backup_retention)
                     .unwrap_or(10)
             }
+            "check_updates_on_start" => prefs.check_updates_on_start = parse_bool(value, true),
+            "update_channel" => prefs.update_channel = normalize_channel(value),
+            "editor_autosave" => prefs.editor_autosave = parse_bool(value, false),
+            "editor_eol" => prefs.editor_eol = normalize_eol(value),
+            "editor_validate_live" => prefs.editor_validate_live = parse_bool(value, true),
+            "console_buffer" => {
+                prefs.console_buffer = value
+                    .parse::<u32>()
+                    .map(clamp_console_buffer)
+                    .unwrap_or(8000)
+            }
+            "console_default_split" => prefs.console_default_split = parse_bool(value, false),
+            "save_session_on_stop" => prefs.save_session_on_stop = parse_bool(value, false),
             _ => {}
         }
     }
@@ -188,6 +240,14 @@ pub fn render_prefs(prefs: &Prefs) -> String {
     out.push_str(&format!("backup_before_deploy={}\n", prefs.backup_before_deploy));
     out.push_str(&format!("remove_jar_after_copy={}\n", prefs.remove_jar_after_copy));
     out.push_str(&format!("backup_retention={}\n", clamp_backup_retention(prefs.backup_retention)));
+    out.push_str(&format!("check_updates_on_start={}\n", prefs.check_updates_on_start));
+    out.push_str(&format!("update_channel={}\n", normalize_channel(&prefs.update_channel)));
+    out.push_str(&format!("editor_autosave={}\n", prefs.editor_autosave));
+    out.push_str(&format!("editor_eol={}\n", normalize_eol(&prefs.editor_eol)));
+    out.push_str(&format!("editor_validate_live={}\n", prefs.editor_validate_live));
+    out.push_str(&format!("console_buffer={}\n", clamp_console_buffer(prefs.console_buffer)));
+    out.push_str(&format!("console_default_split={}\n", prefs.console_default_split));
+    out.push_str(&format!("save_session_on_stop={}\n", prefs.save_session_on_stop));
     out
 }
 
@@ -222,6 +282,14 @@ mod tests {
             backup_before_deploy: false,
             remove_jar_after_copy: true,
             backup_retention: 4,
+            check_updates_on_start: false,
+            update_channel: "beta".into(),
+            editor_autosave: true,
+            editor_eol: "crlf".into(),
+            editor_validate_live: false,
+            console_buffer: 12000,
+            console_default_split: true,
+            save_session_on_stop: true,
         };
         save_prefs_to(&path, &prefs).unwrap();
         assert_eq!(load_prefs_from(&path), prefs);
@@ -252,7 +320,7 @@ mod tests {
         assert_eq!(prefs.ui_scale, 1.5);
         assert_eq!(prefs.theme, "papel");
         assert_eq!(prefs.text_scale, 1.0);
-        assert_eq!(render_prefs(&prefs), "# CubeDeck · preferencias locales\nconsole_autoscroll=true\neditor_font_size=13\nui_scale=1.50\ntext_scale=1.00\ntheme=papel\nconfirm_delete=true\nbackup_before_deploy=true\nremove_jar_after_copy=false\nbackup_retention=10\n");
+        assert_eq!(render_prefs(&prefs), "# CubeDeck · preferencias locales\nconsole_autoscroll=true\neditor_font_size=13\nui_scale=1.50\ntext_scale=1.00\ntheme=papel\nconfirm_delete=true\nbackup_before_deploy=true\nremove_jar_after_copy=false\nbackup_retention=10\ncheck_updates_on_start=true\nupdate_channel=estable\neditor_autosave=false\neditor_eol=lf\neditor_validate_live=true\nconsole_buffer=8000\nconsole_default_split=false\nsave_session_on_stop=false\n");
         let clamped = parse_prefs("ui_scale=99\n");
         assert_eq!(clamped.ui_scale, UI_SCALE_MAX);
         let broken = parse_prefs("ui_scale=grande\n");
