@@ -1548,6 +1548,7 @@ impl Render for CubeDeck {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.close_hook {
             self.close_hook = true;
+            window.focus(&self.focus, cx);
             let entity = cx.entity().downgrade();
             window.on_window_should_close(cx, move |window, cx| {
                 entity
