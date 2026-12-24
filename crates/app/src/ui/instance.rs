@@ -1013,6 +1013,7 @@ impl CubeDeck {
             .map(|(name, is_dir, size, modified)| {
                 let name_c = name.clone();
                 let name_owned = name.clone();
+                let name_del = name.clone();
                 let path = dir.join(name);
                 let path_open = path.clone();
                 let path_open_row = path_open.clone();
@@ -1104,15 +1105,31 @@ impl CubeDeck {
                             .hover(|s| s.bg(err_bg()))
                             .child("borrar")
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.open_modal(
-                                    Modal::ConfirmDeleteFile {
-                                        instance_id: id,
-                                        path: path_delete.clone(),
-                                        is_dir,
-                                    },
-                                    window,
-                                    cx,
-                                );
+                                if this.state.prefs.confirm_delete {
+                                    this.open_modal(
+                                        Modal::ConfirmDeleteFile {
+                                            instance_id: id,
+                                            path: path_delete.clone(),
+                                            is_dir,
+                                        },
+                                        window,
+                                        cx,
+                                    );
+                                } else {
+                                    let result = if is_dir {
+                                        fs::remove_dir_all(&path_delete)
+                                    } else {
+                                        fs::remove_file(&path_delete)
+                                    };
+                                    match result {
+                                        Ok(()) => {
+                                            this.state.log_event(Some(id), "info", &format!("Borrado: {name_del}"));
+                                            this.state.toast_ok(format!("Borrado: {name_del}"));
+                                        }
+                                        Err(e) => this.state.toast_err(format!("No se pudo borrar: {e}")),
+                                    }
+                                    cx.notify();
+                                }
                             })),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -1685,6 +1702,7 @@ impl CubeDeck {
                     .child(div().id("backup-list").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().children(rows)),
             );
 
+        let retention = self.state.prefs.backup_retention;
         let side = div()
             .flex()
             .flex_col()
@@ -1704,9 +1722,53 @@ impl CubeDeck {
             )
             .child(
                 card_pad()
-                    .gap_1()
+                    .gap_2()
                     .child(label_section("RETENCIÓN"))
-                    .child(div().text_size(fs(9.5)).text_color(mute()).child("Se conservan todas las copias hasta que las borres manualmente. Programa backups periódicos en Programaciones para no depender de copias manuales.")),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .child(div().text_size(fs(9.5)).text_color(ink_soft()).child("Copias automáticas a conservar"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(btn_ghost(
+                                        "retention-minus",
+                                        "−",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            let next = crate::prefs::clamp_backup_retention(this.state.prefs.backup_retention.saturating_sub(1));
+                                            this.state.prefs.backup_retention = next;
+                                            this.state.persist_prefs();
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .justify_center()
+                                            .w(px(24.))
+                                            .font_family(MONO)
+                                            .text_size(fs(11.))
+                                            .text_color(ink())
+                                            .child(retention.to_string()),
+                                    )
+                                    .child(btn_ghost(
+                                        "retention-plus",
+                                        "＋",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            let next = crate::prefs::clamp_backup_retention(this.state.prefs.backup_retention + 1);
+                                            this.state.prefs.backup_retention = next;
+                                            this.state.persist_prefs();
+                                            cx.notify();
+                                        }),
+                                    )),
+                            ),
+                    )
+                    .child(div().text_size(fs(9.)).text_color(mute()).child("Al superar el límite se borran las copias automáticas más antiguas. Los backups manuales nunca se borran solos.")),
             );
 
         div()

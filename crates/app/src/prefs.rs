@@ -13,6 +13,10 @@ pub struct Prefs {
     pub ui_scale: f32,
     pub text_scale: f32,
     pub theme: String,
+    pub confirm_delete: bool,
+    pub backup_before_deploy: bool,
+    pub remove_jar_after_copy: bool,
+    pub backup_retention: u32,
 }
 
 impl Default for Prefs {
@@ -26,8 +30,19 @@ impl Default for Prefs {
             ui_scale: 1.0,
             text_scale: 1.0,
             theme: "papel".to_string(),
+            confirm_delete: true,
+            backup_before_deploy: true,
+            remove_jar_after_copy: false,
+            backup_retention: 10,
         }
     }
+}
+
+pub const BACKUP_RETENTION_MAX: u32 = 50;
+
+/// Normaliza la retención de backups automáticos (1–50).
+pub fn clamp_backup_retention(value: u32) -> u32 {
+    value.clamp(1, BACKUP_RETENTION_MAX)
 }
 
 pub const UI_SCALE_MIN: f32 = 0.8;
@@ -134,6 +149,15 @@ pub fn parse_prefs(text: &str) -> Prefs {
                 prefs.text_scale = value.parse::<f32>().map(clamp_text_scale).unwrap_or(1.0)
             }
             "theme" => prefs.theme = normalize_theme(value),
+            "confirm_delete" => prefs.confirm_delete = parse_bool(value, true),
+            "backup_before_deploy" => prefs.backup_before_deploy = parse_bool(value, true),
+            "remove_jar_after_copy" => prefs.remove_jar_after_copy = parse_bool(value, false),
+            "backup_retention" => {
+                prefs.backup_retention = value
+                    .parse::<u32>()
+                    .map(clamp_backup_retention)
+                    .unwrap_or(10)
+            }
             _ => {}
         }
     }
@@ -160,6 +184,10 @@ pub fn render_prefs(prefs: &Prefs) -> String {
     out.push_str(&format!("ui_scale={:.2}\n", clamp_ui_scale(prefs.ui_scale)));
     out.push_str(&format!("text_scale={:.2}\n", clamp_text_scale(prefs.text_scale)));
     out.push_str(&format!("theme={}\n", normalize_theme(&prefs.theme)));
+    out.push_str(&format!("confirm_delete={}\n", prefs.confirm_delete));
+    out.push_str(&format!("backup_before_deploy={}\n", prefs.backup_before_deploy));
+    out.push_str(&format!("remove_jar_after_copy={}\n", prefs.remove_jar_after_copy));
+    out.push_str(&format!("backup_retention={}\n", clamp_backup_retention(prefs.backup_retention)));
     out
 }
 
@@ -190,6 +218,10 @@ mod tests {
             ui_scale: 1.25,
             text_scale: 1.1,
             theme: "noche".into(),
+            confirm_delete: false,
+            backup_before_deploy: false,
+            remove_jar_after_copy: true,
+            backup_retention: 4,
         };
         save_prefs_to(&path, &prefs).unwrap();
         assert_eq!(load_prefs_from(&path), prefs);
@@ -220,7 +252,7 @@ mod tests {
         assert_eq!(prefs.ui_scale, 1.5);
         assert_eq!(prefs.theme, "papel");
         assert_eq!(prefs.text_scale, 1.0);
-        assert_eq!(render_prefs(&prefs), "# CubeDeck · preferencias locales\nconsole_autoscroll=true\neditor_font_size=13\nui_scale=1.50\ntext_scale=1.00\ntheme=papel\n");
+        assert_eq!(render_prefs(&prefs), "# CubeDeck · preferencias locales\nconsole_autoscroll=true\neditor_font_size=13\nui_scale=1.50\ntext_scale=1.00\ntheme=papel\nconfirm_delete=true\nbackup_before_deploy=true\nremove_jar_after_copy=false\nbackup_retention=10\n");
         let clamped = parse_prefs("ui_scale=99\n");
         assert_eq!(clamped.ui_scale, UI_SCALE_MAX);
         let broken = parse_prefs("ui_scale=grande\n");

@@ -28,10 +28,18 @@ impl CubeDeck {
             return;
         }
         let name = self.instance_name(id);
+        let with_backup = self.state.prefs.backup_before_deploy;
+        if with_backup {
+            self.state.spawn_backup(id, "auto");
+        }
         for target in &targets {
             self.state.spawn_deploy(id, target.clone());
         }
-        self.state.toast_ok(format!("Desplegando {name} en {} destinos…", targets.len()));
+        self.state.toast_ok(format!(
+            "{}{name} en {} destinos…",
+            if with_backup { "Backup automático + desplegando " } else { "Desplegando " },
+            targets.len()
+        ));
         cx.notify();
     }
 
@@ -47,6 +55,11 @@ impl CubeDeck {
             self.state.toast_err("Añade un destino en Ajustes › Despliegue antes de desplegar.");
             cx.notify();
             return;
+        }
+        if self.state.prefs.backup_before_deploy {
+            for id in &ids {
+                self.state.spawn_backup(*id, "auto");
+            }
         }
         for id in &ids {
             for target in &targets {
@@ -809,6 +822,9 @@ impl CubeDeck {
                                             } else {
                                                 match fs::copy(&file, lib.join(&file_name)) {
                                                     Ok(_) => {
+                                                        if this.state.prefs.remove_jar_after_copy {
+                                                            let _ = fs::remove_file(&file);
+                                                        }
                                                         this.state.log_event(Some(pid), "info", &format!("Plugin añadido a la biblioteca: {file_name}"));
                                                         this.state.toast_ok(format!("Añadido a la biblioteca: {file_name}"));
                                                     }

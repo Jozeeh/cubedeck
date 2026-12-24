@@ -463,6 +463,25 @@ pub fn delete_backup(path: &Path) -> Result<(), String> {
     fs::remove_file(path).map_err(|e| e.to_string())
 }
 
+/// Borra los backups automáticos más antiguos dejando como máximo `keep_auto`.
+/// Los backups manuales nunca se tocan. Devuelve cuántos se eliminaron.
+pub fn prune_auto_backups(backup_dir: &Path, keep_auto: usize) -> usize {
+    let mut autos: Vec<BackupInfo> = list_backups(backup_dir)
+        .into_iter()
+        .filter(|b| b.kind == "auto")
+        .collect();
+    if autos.len() <= keep_auto {
+        return 0;
+    }
+    let mut removed = 0;
+    for old in autos.split_off(keep_auto) {
+        if fs::remove_file(&old.path).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 // ---------------------------------------------------------------------------
 // Despliegue
 // ---------------------------------------------------------------------------
@@ -653,6 +672,26 @@ mod tests {
 
         delete_backup(&zip).unwrap();
         assert_eq!(list_backups(&backup_dir).len(), 1);
+    }
+
+    #[test]
+    fn prune_auto_backups_keeps_newest_and_manual() {
+        let dir = tempfile::tempdir().unwrap();
+        let inst = dir.path().join("inst");
+        fs::create_dir_all(&inst).unwrap();
+        fs::write(inst.join("a.txt"), b"x").unwrap();
+        let bdir = dir.path().join("backups");
+        let manual = create_backup(&inst, &bdir, "manual").unwrap();
+        let _auto1 = create_backup(&inst, &bdir, "auto").unwrap();
+        let _auto2 = create_backup(&inst, &bdir, "auto").unwrap();
+        let _auto3 = create_backup(&inst, &bdir, "auto").unwrap();
+        assert_eq!(prune_auto_backups(&bdir, 2), 1);
+        let left = list_backups(&bdir);
+        assert_eq!(left.iter().filter(|b| b.kind == "auto").count(), 2);
+        assert_eq!(left.iter().filter(|b| b.kind == "manual").count(), 1);
+        assert!(manual.exists());
+        assert_eq!(prune_auto_backups(&bdir, 5), 0);
+        assert_eq!(prune_auto_backups(&bdir, 1), 1);
     }
 
     #[test]

@@ -119,6 +119,9 @@ impl CubeDeck {
             };
             match fs::copy(&file, target_dir.join(&file_name)) {
                 Ok(_) => {
+                    if this.state.prefs.remove_jar_after_copy {
+                        let _ = fs::remove_file(&file);
+                    }
                     this.state.log_event(None, "info", &format!("Plugin añadido: {file_name} → {}", target_dir.display()));
                     this.state.toast_ok(format!("Plugin añadido: {file_name}"));
                 }

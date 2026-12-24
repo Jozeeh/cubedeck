@@ -1235,6 +1235,16 @@ impl AppState {
                         Ok(path) => {
                             let file = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                             self.log_event(Some(instance_id), "backup", &format!("Backup creado: {name} → {file}"));
+                            if let Some(dir) = path.parent() {
+                                let removed = ops::prune_auto_backups(dir, self.prefs.backup_retention as usize);
+                                if removed > 0 {
+                                    self.log_event(
+                                        Some(instance_id),
+                                        "info",
+                                        &format!("Retención de backups: {removed} copia(s) automática(s) antigua(s) eliminada(s)"),
+                                    );
+                                }
+                            }
                             self.toast_ok(format!("Backup creado: {file}"));
                         }
                         Err(e) => {

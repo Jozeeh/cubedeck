@@ -742,12 +742,43 @@ impl CubeDeck {
             })
             .collect();
 
+        let prefs = self.state.prefs.clone();
+        let behavior_card = card_pad()
+            .w_full()
+            .gap_1()
+            .child(label_section("COMPORTAMIENTO"))
+            .child(self.settings_toggle(
+                "Avisar antes de borrar una carpeta o archivo",
+                "si lo desactivas, borrar en la vista Archivos será inmediato",
+                prefs.confirm_delete,
+                "toggle-confirm-delete",
+                cx,
+                |this| this.state.prefs.confirm_delete = !this.state.prefs.confirm_delete,
+            ))
+            .child(self.settings_toggle(
+                "Backup automático antes de desplegar",
+                "crea una copia auto en backups/<instancia> antes de copiar a los destinos",
+                prefs.backup_before_deploy,
+                "toggle-backup-deploy",
+                cx,
+                |this| this.state.prefs.backup_before_deploy = !this.state.prefs.backup_before_deploy,
+            ))
+            .child(self.settings_toggle(
+                "Borrar el .jar original después de copiarlo",
+                "al añadir un plugin a una instancia o a la biblioteca se mueve en vez de copiarse",
+                prefs.remove_jar_after_copy,
+                "toggle-remove-jar",
+                cx,
+                |this| this.state.prefs.remove_jar_after_copy = !this.state.prefs.remove_jar_after_copy,
+            ));
+
         div()
             .flex()
             .flex_col()
             .gap_3()
             .w_full()
             .child(root_card)
+            .child(behavior_card)
             .child(
                 card_pad()
                     .w_full()
