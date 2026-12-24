@@ -17,12 +17,13 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    div, rgba, rgb, AnyElement, App, Bounds, ClickEvent, Context, Div, FocusHandle,
+    div, rgba, AnyElement, App, Bounds, ClickEvent, Context, Div, FocusHandle,
     FontWeight, KeyDownEvent, MouseButton, PathPromptOptions, Render, ScrollHandle,
     SharedString, Task, TitlebarOptions, Window, WindowBounds, WindowOptions, size,
 };
 
 static UI_SCALE_MILLI: AtomicU32 = AtomicU32::new(1000);
+static TEXT_SCALE_MILLI: AtomicU32 = AtomicU32::new(1000);
 
 /// Factor de escala global de la interfaz (se cambia en Ajustes).
 pub fn ui_scale() -> f32 {
@@ -38,6 +39,22 @@ pub fn set_ui_scale(scale: f32) {
 /// Píxeles lógicos escalados por la preferencia `ui_scale`.
 pub fn px(value: f32) -> gpui::Pixels {
     gpui::px(value * ui_scale())
+}
+
+/// Factor global de tamaño de texto (se cambia en Ajustes › Apariencia).
+pub fn text_scale() -> f32 {
+    TEXT_SCALE_MILLI.load(Ordering::Relaxed) as f32 / 1000.0
+}
+
+/// Aplica el factor de tamaño de texto a todas las medidas `fs()` de la UI.
+pub fn set_text_scale(scale: f32) {
+    let clamped = crate::prefs::clamp_text_scale(scale);
+    TEXT_SCALE_MILLI.store((clamped * 1000.0).round() as u32, Ordering::Relaxed);
+}
+
+/// Píxeles de texto: escala de interfaz × tamaño de texto.
+pub fn fs(value: f32) -> gpui::Pixels {
+    px(value * text_scale())
 }
 
 use crate::ops::{self, Warning};
@@ -108,6 +125,7 @@ pub const PROJECT_SUBS: [(ProjectSub, &str); 8] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsSection {
+    Apariencia,
     General,
     Java,
     Instancias,
@@ -118,7 +136,8 @@ pub enum SettingsSection {
     Actualizaciones,
 }
 
-pub const SETTINGS_SECTIONS: [(SettingsSection, &str, &str); 8] = [
+pub const SETTINGS_SECTIONS: [(SettingsSection, &str, &str); 9] = [
+    (SettingsSection::Apariencia, "Apariencia", "Apariencia"),
     (SettingsSection::General, "Almacenamiento", "Almacenamiento"),
     (SettingsSection::Java, "Java", "Java"),
     (SettingsSection::Instancias, "Instancias", "Instancias"),
@@ -346,6 +365,8 @@ impl CubeDeck {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let state = AppState::new();
         set_ui_scale(state.prefs.ui_scale);
+        set_text_scale(state.prefs.text_scale);
+        crate::theme::apply_theme(&state.prefs.theme);
         let task = cx.spawn(async move |this, cx| loop {
             cx.background_executor()
                 .timer(Duration::from_millis(150))
@@ -400,7 +421,7 @@ impl CubeDeck {
             active_instance: None,
             project_sub: ProjectSub::Instancias,
             inst_sub: InstSub::Resumen,
-            settings_section: SettingsSection::General,
+            settings_section: SettingsSection::Apariencia,
             modal: None,
             wizard: WizardState::default(),
             editor: EditorState::default(),
@@ -1157,7 +1178,7 @@ impl CubeDeck {
             .border_color(rule_soft())
             .text_color(mute())
             .font_family(MONO)
-            .text_size(px(9.))
+            .text_size(fs(9.))
             .cursor_pointer()
             .hover(|s| s.border_color(rule()))
             .child("⌕")
@@ -1268,7 +1289,7 @@ impl CubeDeck {
                     )
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(fs(13.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(ink())
                             .child("CubeDeck"),
@@ -1276,14 +1297,14 @@ impl CubeDeck {
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(11.))
+                            .text_size(fs(11.))
                             .text_color(rule())
                             .child("/"),
                     )
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(10.5))
+                            .text_size(fs(10.5))
                             .text_color(mute())
                             .child(crumb),
                     ),
@@ -1335,11 +1356,11 @@ impl CubeDeck {
                 .px(px(14.))
                 .when(active, |d| d.bg(paper()).border_t(px(2.)).border_color(navy()))
                 .cursor_pointer()
-                .hover(|s| s.bg(if active { paper() } else { rgb(0xE4EAF0) }))
+                .hover(|s| s.bg(if active { paper() } else { hover_bg() }))
                 .child(glyph(icon, if active { navy() } else { mute() }, 13.))
                 .child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(fs(11.))
                         .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                         .text_color(if active { ink() } else { mute() })
                         .child(label),
@@ -1389,7 +1410,7 @@ impl CubeDeck {
             div()
                 .pr(px(16.))
                 .font_family(MONO)
-                .text_size(px(8.5))
+                .text_size(fs(8.5))
                 .text_color(rule())
                 .child("Ctrl+1 … Ctrl+9"),
         )
@@ -1409,7 +1430,7 @@ impl CubeDeck {
             .border_t_1()
             .border_color(rule_soft())
             .font_family(MONO)
-            .text_size(px(8.5))
+            .text_size(fs(8.5))
             .child(div().text_color(navy()).child(left))
             .child(div().text_color(mute()).child(right))
     }
@@ -1521,14 +1542,14 @@ impl CubeDeck {
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(8.5))
+                            .text_size(fs(8.5))
                             .text_color(navy())
                             .child("PRIMER ARRANQUE · CARPETA RAÍZ"),
                     )
                     .child(title("Elige tu carpeta raíz", 28.))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(fs(11.))
                             .text_color(mute())
                             .child(
                                 "CubeDeck guarda aquí las instancias, los proyectos, los jars descargados, los backups y la base de datos SQLite. Podrás cambiarla más tarde en Ajustes › Almacenamiento.",
@@ -1578,7 +1599,7 @@ impl CubeDeck {
                                 .rounded(px(4.))
                                 .bg(err_bg())
                                 .text_color(red())
-                                .text_size(px(10.))
+                                .text_size(fs(10.))
                                 .child(error.unwrap_or_default()),
                         )
                     })
@@ -1590,7 +1611,7 @@ impl CubeDeck {
                             .pt(px(4.))
                             .child(
                                 div()
-                                    .text_size(px(9.5))
+                                    .text_size(fs(9.5))
                                     .text_color(mute())
                                     .child("La elección se recuerda en %APPDATA%\\CubeDeck\\prefs.txt"),
                             )
@@ -1632,7 +1653,7 @@ impl CubeDeck {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(rgba(0x0D141AA6))
+                        .bg(overlay_bg())
                         .child(content)
                         .into_any_element(),
                 );
@@ -1650,9 +1671,9 @@ impl CubeDeck {
                     .px(px(14.))
                     .py(px(10.))
                     .rounded(px(5.))
-                    .bg(if error { rgb(0x3A1519) } else { rgb(0x16324A) })
+                    .bg(toast_bg(error))
                     .text_color(console_ink())
-                    .text_size(px(10.))
+                    .text_size(fs(10.))
                     .child(message)
                     .into_any_element(),
             );
@@ -1706,7 +1727,7 @@ impl Render for CubeDeck {
             .bg(paper())
             .text_color(ink())
             .font_family(SANS)
-            .text_size(px(11.))
+            .text_size(fs(11.))
             .overflow_hidden()
             .child(self.view_title_bar(window, cx))
             .child(inner)

@@ -11,6 +11,8 @@ pub struct Prefs {
     pub console_autoscroll: bool,
     pub editor_font_size: u32,
     pub ui_scale: f32,
+    pub text_scale: f32,
+    pub theme: String,
 }
 
 impl Default for Prefs {
@@ -22,12 +24,16 @@ impl Default for Prefs {
             console_autoscroll: true,
             editor_font_size: 13,
             ui_scale: 1.0,
+            text_scale: 1.0,
+            theme: "papel".to_string(),
         }
     }
 }
 
 pub const UI_SCALE_MIN: f32 = 0.8;
 pub const UI_SCALE_MAX: f32 = 1.6;
+pub const TEXT_SCALE_MIN: f32 = 0.85;
+pub const TEXT_SCALE_MAX: f32 = 1.5;
 
 /// Ajusta un factor de escala de interfaz al rango válido y a dos decimales.
 pub fn clamp_ui_scale(value: f32) -> f32 {
@@ -35,6 +41,23 @@ pub fn clamp_ui_scale(value: f32) -> f32 {
         return 1.0;
     }
     ((value.clamp(UI_SCALE_MIN, UI_SCALE_MAX)) * 100.0).round() / 100.0
+}
+
+/// Ajusta el factor de tamaño de texto al rango válido y a dos decimales.
+pub fn clamp_text_scale(value: f32) -> f32 {
+    if !value.is_finite() {
+        return 1.0;
+    }
+    ((value.clamp(TEXT_SCALE_MIN, TEXT_SCALE_MAX)) * 100.0).round() / 100.0
+}
+
+/// Normaliza el nombre del tema: sólo `papel` o `noche`.
+pub fn normalize_theme(value: &str) -> String {
+    if value.eq_ignore_ascii_case("noche") || value.eq_ignore_ascii_case("dark") {
+        "noche".to_string()
+    } else {
+        "papel".to_string()
+    }
 }
 
 /// Carpeta de datos de la aplicación (`%APPDATA%\CubeDeck` en Windows).
@@ -107,6 +130,10 @@ pub fn parse_prefs(text: &str) -> Prefs {
             "ui_scale" => {
                 prefs.ui_scale = value.parse::<f32>().map(clamp_ui_scale).unwrap_or(1.0)
             }
+            "text_scale" => {
+                prefs.text_scale = value.parse::<f32>().map(clamp_text_scale).unwrap_or(1.0)
+            }
+            "theme" => prefs.theme = normalize_theme(value),
             _ => {}
         }
     }
@@ -131,6 +158,8 @@ pub fn render_prefs(prefs: &Prefs) -> String {
     ));
     out.push_str(&format!("editor_font_size={}\n", prefs.editor_font_size));
     out.push_str(&format!("ui_scale={:.2}\n", clamp_ui_scale(prefs.ui_scale)));
+    out.push_str(&format!("text_scale={:.2}\n", clamp_text_scale(prefs.text_scale)));
+    out.push_str(&format!("theme={}\n", normalize_theme(&prefs.theme)));
     out
 }
 
@@ -159,6 +188,8 @@ mod tests {
             console_autoscroll: false,
             editor_font_size: 15,
             ui_scale: 1.25,
+            text_scale: 1.1,
+            theme: "noche".into(),
         };
         save_prefs_to(&path, &prefs).unwrap();
         assert_eq!(load_prefs_from(&path), prefs);
@@ -187,10 +218,28 @@ mod tests {
         assert_eq!(clamp_ui_scale(f32::NAN), 1.0);
         let prefs = parse_prefs("ui_scale=1.5\n");
         assert_eq!(prefs.ui_scale, 1.5);
-        assert_eq!(render_prefs(&prefs), "# CubeDeck · preferencias locales\nconsole_autoscroll=true\neditor_font_size=13\nui_scale=1.50\n");
+        assert_eq!(prefs.theme, "papel");
+        assert_eq!(prefs.text_scale, 1.0);
+        assert_eq!(render_prefs(&prefs), "# CubeDeck · preferencias locales\nconsole_autoscroll=true\neditor_font_size=13\nui_scale=1.50\ntext_scale=1.00\ntheme=papel\n");
         let clamped = parse_prefs("ui_scale=99\n");
         assert_eq!(clamped.ui_scale, UI_SCALE_MAX);
         let broken = parse_prefs("ui_scale=grande\n");
         assert_eq!(broken.ui_scale, 1.0);
+    }
+
+    #[test]
+    fn text_scale_and_theme_are_sanitized() {
+        assert_eq!(clamp_text_scale(1.2), 1.2);
+        assert_eq!(clamp_text_scale(9.0), TEXT_SCALE_MAX);
+        assert_eq!(clamp_text_scale(0.1), TEXT_SCALE_MIN);
+        assert_eq!(clamp_text_scale(f32::NAN), 1.0);
+        let prefs = parse_prefs("text_scale=1.3\ntheme=NOCHE\n");
+        assert_eq!(prefs.text_scale, 1.3);
+        assert_eq!(prefs.theme, "noche");
+        let default = parse_prefs("theme=desconocido\n");
+        assert_eq!(default.theme, "papel");
+        let text = render_prefs(&prefs);
+        assert!(text.contains("text_scale=1.30"));
+        assert!(text.contains("theme=noche"));
     }
 }

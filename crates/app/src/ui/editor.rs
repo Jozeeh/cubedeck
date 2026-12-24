@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui::{div, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
+use gpui::{div, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
 
 use super::home::provider_label;
 use super::widgets::*;
@@ -182,7 +182,7 @@ impl CubeDeck {
             .items_start()
             .w_full()
             .font_family(MONO)
-            .text_size(px(10.))
+            .text_size(fs(10.))
             .when(error_line == Some(line_no), |d| d.bg(err_bg()));
         let trimmed = text.trim_start();
         let is_comment = trimmed.starts_with('#') || trimmed.starts_with('!');
@@ -275,9 +275,9 @@ impl CubeDeck {
                     .py(px(5.))
                     .rounded(px(3.))
                     .when(*active, |d| d.bg(paper3()).border_1().border_color(navy()))
-                    .when(!*active, |d| d.cursor_pointer().hover(|s| s.bg(rgb(0xE4EAF0))))
-                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(if *active { navy() } else { mute() }).child(if is_plugin { "◈" } else { "≡" }))
-                    .child(div().font_family(MONO).text_size(px(9.)).text_color(if *active { ink() } else { ink_soft() }).when(is_plugin, |d| d.truncate()).child(name))
+                    .when(!*active, |d| d.cursor_pointer().hover(|s| s.bg(hover_bg())))
+                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(if *active { navy() } else { mute() }).child(if is_plugin { "◈" } else { "≡" }))
+                    .child(div().font_family(MONO).text_size(fs(9.)).text_color(if *active { ink() } else { ink_soft() }).when(is_plugin, |d| d.truncate()).child(name))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         if this.editor_dirty() {
                             this.state.toast_err("Hay cambios sin guardar: guarda o recarga antes de cambiar de archivo.");
@@ -308,7 +308,7 @@ impl CubeDeck {
                     .px(px(12.))
                     .py(px(10.))
                     .child(label_section(format!("ARCHIVOS · {}", provider_label(&inst).to_uppercase())))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(inst.name.clone())),
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(inst.name.clone())),
             )
             .child(div().px(px(6.)).py(px(4.)).child(label_section("CONFIGURABLES")))
             .child(div().flex().flex_col().gap(px(2.)).px(px(6.)).children(tree_rows))
@@ -321,7 +321,7 @@ impl CubeDeck {
                     .border_1()
                     .border_dashed()
                     .border_color(rule())
-                    .text_size(px(8.5))
+                    .text_size(fs(8.5))
                     .text_color(mute())
                     .child("Formatos admitidos: .yml .yaml .json .toml .properties. El editor valida con cfg antes de escribir."),
             );
@@ -342,14 +342,14 @@ impl CubeDeck {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().font_family(MONO).text_size(px(9.)).text_color(mute()).child(inst.name.clone()))
-                    .child(div().font_family(MONO).text_size(px(9.)).text_color(rule()).child("/"))
-                    .child(div().font_family(MONO).text_size(px(9.5)).text_color(ink()).child(file_name.clone()))
+                    .child(div().font_family(MONO).text_size(fs(9.)).text_color(mute()).child(inst.name.clone()))
+                    .child(div().font_family(MONO).text_size(fs(9.)).text_color(rule()).child("/"))
+                    .child(div().font_family(MONO).text_size(fs(9.5)).text_color(ink()).child(file_name.clone()))
                     .when(dirty, |d| {
-                        d.child(dot(red())).child(div().font_family(MONO).text_size(px(8.)).text_color(red()).child("sin guardar"))
+                        d.child(dot(red())).child(div().font_family(MONO).text_size(fs(8.)).text_color(red()).child("sin guardar"))
                     })
                     .when(!dirty, |d| {
-                        d.child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("guardado"))
+                        d.child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("guardado"))
                     }),
             )
             .child(
@@ -357,7 +357,7 @@ impl CubeDeck {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("ESQUEMA cfg · {}", format.as_str().to_uppercase())))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(format!("ESQUEMA cfg · {}", format.as_str().to_uppercase())))
                     .child(btn_secondary(
                         "editor-save",
                         "Guardar",
@@ -378,7 +378,7 @@ impl CubeDeck {
             .enumerate()
             .map(|(i, line)| {
                 let mut el = Self::editor_line(line, error_line, i + 1);
-                el = el.text_size(px(font_size));
+                el = el.text_size(fs(font_size));
                 el
             })
             .collect();
@@ -418,7 +418,7 @@ impl CubeDeck {
                     .border_t_1()
                     .border_color(rule_soft())
                     .font_family(MONO)
-                    .text_size(px(8.))
+                    .text_size(fs(8.))
                     .text_color(mute())
                     .child(format!(
                         "{line_count} líneas · {} claves · Ctrl+S guarda · Ctrl+V pega",
@@ -441,8 +441,8 @@ impl CubeDeck {
                     .bg(ok_bg())
                     .border_1()
                     .border_color(navy())
-                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(navy()).child(format!("✓ {keys} claves · sin errores de sintaxis")))
-                    .child(div().text_size(px(9.)).text_color(ink_soft()).child("El archivo se puede guardar. Al guardar se escribe en disco y se registra el evento.")),
+                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(navy()).child(format!("✓ {keys} claves · sin errores de sintaxis")))
+                    .child(div().text_size(fs(9.)).text_color(ink_soft()).child("El archivo se puede guardar. Al guardar se escribe en disco y se registra el evento.")),
             ),
             Err(e) => (
                 pill("1 ERROR", err_bg(), red()),
@@ -456,11 +456,11 @@ impl CubeDeck {
                     .bg(err_bg())
                     .border_1()
                     .border_color(red())
-                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(red()).child(match e.line {
+                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(red()).child(match e.line {
                         Some(l) => format!("línea {l}: {}", e.message),
                         None => e.message.clone(),
                     }))
-                    .child(div().text_size(px(9.)).text_color(ink_soft()).child("Guardar está bloqueado hasta corregir el error: no se escribe nada en disco.")),
+                    .child(div().text_size(fs(9.)).text_color(ink_soft()).child("Guardar está bloqueado hasta corregir el error: no se escribe nada en disco.")),
             ),
         };
         let reload_path = path.clone();
@@ -501,7 +501,7 @@ impl CubeDeck {
                     .w_full()
                     .gap_1()
                     .child(label_section("ATAJOS"))
-                    .child(div().text_size(px(9.5)).text_color(ink_soft()).child("Ctrl+S guarda y valida. Ctrl+V pega desde el portapapeles. Enter añade una línea; Tab inserta dos espacios.")),
+                    .child(div().text_size(fs(9.5)).text_color(ink_soft()).child("Ctrl+S guarda y valida. Ctrl+V pega desde el portapapeles. Enter añade una línea; Tab inserta dos espacios.")),
             )
             .child(div().flex_1())
             .child(btn_secondary(

@@ -8,7 +8,7 @@ use super::widgets::*;
 use super::*;
 use crate::theme::*;
 
-const SECTION_ICONS: [&str; 8] = ["▦", "◈", "▤", "⬡", "≡", "⇪", "▶", "↻"];
+const SECTION_ICONS: [&str; 9] = ["◐", "▦", "◈", "▤", "⬡", "≡", "⇪", "▶", "↻"];
 
 impl CubeDeck {
     /// Cambia la escala de toda la interfaz y la guarda en `prefs.txt`.
@@ -16,6 +16,24 @@ impl CubeDeck {
         let next = crate::prefs::clamp_ui_scale(scale);
         self.state.prefs.ui_scale = next;
         set_ui_scale(next);
+        self.state.persist_prefs();
+        cx.notify();
+    }
+
+    /// Cambia el tamaño global del texto (sin tocar el resto de medidas).
+    pub fn set_text_scale_pref(&mut self, scale: f32, cx: &mut Context<Self>) {
+        let next = crate::prefs::clamp_text_scale(scale);
+        self.state.prefs.text_scale = next;
+        set_text_scale(next);
+        self.state.persist_prefs();
+        cx.notify();
+    }
+
+    /// Cambia el tema (`papel` o `noche`) y lo aplica al instante.
+    pub fn set_theme_pref(&mut self, theme: &str, cx: &mut Context<Self>) {
+        let next = crate::prefs::normalize_theme(theme);
+        self.state.prefs.theme = next.clone();
+        crate::theme::apply_theme(&next);
         self.state.persist_prefs();
         cx.notify();
     }
@@ -100,8 +118,8 @@ impl CubeDeck {
                     .flex_col()
                     .gap(px(2.))
                     .flex_1()
-                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(title_text.to_string()))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(desc.to_string())),
+                    .child(div().text_size(fs(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(title_text.to_string()))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(desc.to_string())),
             )
             .child(
                 div()
@@ -146,8 +164,8 @@ impl CubeDeck {
                     .flex_col()
                     .gap(px(2.))
                     .flex_1()
-                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(label.to_string()))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(desc.to_string())),
+                    .child(div().text_size(fs(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(label.to_string()))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(desc.to_string())),
             )
             .child(self.render_input(field, "", width, mono, cx))
     }
@@ -199,11 +217,11 @@ impl CubeDeck {
                     .py(px(7.))
                     .rounded(px(4.))
                     .when(active, |d| d.bg(paper3()).border_1().border_color(navy()))
-                    .when(!active, |d| d.cursor_pointer().hover(|s| s.bg(rgb(0xE4EAF0))))
+                    .when(!active, |d| d.cursor_pointer().hover(|s| s.bg(hover_bg())))
                     .child(glyph(SECTION_ICONS[i], if active { navy() } else { mute() }, 12.))
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(fs(10.))
                             .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                             .text_color(if active { ink() } else { ink_soft() })
                             .child(*label),
@@ -239,12 +257,13 @@ impl CubeDeck {
                 div()
                     .px(px(6.))
                     .font_family(MONO)
-                    .text_size(px(8.))
+                    .text_size(fs(8.))
                     .text_color(mute())
                     .child(format!("CubeDeck v{}", crate::state::APP_VERSION)),
             );
 
         let content: AnyElement = match self.settings_section {
+            SettingsSection::Apariencia => self.settings_appearance(cx).into_any_element(),
             SettingsSection::General => self.settings_general(cx).into_any_element(),
             SettingsSection::Java => self.settings_java(cx).into_any_element(),
             SettingsSection::Instancias => self.settings_instances(cx).into_any_element(),
@@ -285,13 +304,315 @@ impl CubeDeck {
                     .rounded(px(4.))
                     .bg(paper2())
                     .font_family(MONO)
-                    .text_size(px(8.))
+                    .text_size(fs(8.))
                     .text_color(mute())
                     .child("ⓘ")
                     .child("Cada cambio se guarda en SQLite (<raíz>/cubedeck.db) y en prefs.txt; los valores por defecto afectan a la siguiente instancia creada."),
             );
 
         div().flex().flex_row().flex_1().min_h(px(0.)).w_full().child(left).child(right)
+    }
+
+    fn settings_appearance(&mut self, cx: &mut Context<Self>) -> Div {
+        let current_theme = crate::prefs::normalize_theme(&self.state.prefs.theme);
+
+        let theme_options: Vec<AnyElement> = [
+            ("papel", "Papel", "Tema claro original de CubeDeck, con superficies claras y consola oscura.", [0xE9EEF3u32, 0xF8FAFC, 0x1F4A70, 0x1B1B1B]),
+            ("noche", "Noche", "Tema oscuro para trabajar de noche: fondos profundos, tinta clara y acento azul.", [0x0F151C, 0x161F29, 0x6FA9D8, 0xE9EFF5]),
+        ]
+        .into_iter()
+        .map(|(id, label, desc, swatches)| {
+            let selected = current_theme == id;
+            let swatch_row: Vec<Div> = swatches
+                .into_iter()
+                .map(|c| div().w(px(14.)).h(px(14.)).rounded(px(3.)).bg(rgb(c)).border_1().border_color(rule_soft()))
+                .collect();
+            card_pad()
+                .id(SharedString::from(format!("theme-option-{id}")))
+                .flex_1()
+                .min_w(px(240.))
+                .gap_2()
+                .border_color(if selected { navy() } else { rule() })
+                .when(selected, |d| d.border_2())
+                .cursor_pointer()
+                .hover(|d| d.border_color(navy()))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .w_full()
+                        .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(fs(16.)).text_color(ink()).child(label))
+                        .when(selected, |d| d.child(pill("ACTIVO", ok_bg(), navy())))
+                        .when(!selected, |d| d.child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("ELEGIR"))),
+                )
+                .child(div().text_size(fs(9.5)).text_color(mute()).child(desc))
+                .child(div().flex().items_center().gap_1().children(swatch_row))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                    this.set_theme_pref(id, cx);
+                }))
+                .into_any_element()
+        })
+        .collect();
+
+        let scale = self.state.prefs.ui_scale;
+        let scale_percent = format!("{:.0} %", scale * 100.0);
+        let scale_presets: Vec<AnyElement> = [0.9f32, 1.0, 1.1, 1.15, 1.25, 1.5]
+            .into_iter()
+            .map(|s| {
+                let active = (scale - s).abs() < 0.005;
+                div()
+                    .id(SharedString::from(format!("ui-scale-preset-{:.0}", s * 100.0)))
+                    .px(px(9.))
+                    .py(px(4.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if active { navy() } else { rule_soft() })
+                    .bg(if active { ok_bg() } else { paper3() })
+                    .font_family(MONO)
+                    .text_size(fs(8.5))
+                    .text_color(if active { navy() } else { ink_soft() })
+                    .cursor_pointer()
+                    .hover(|d| d.border_color(navy()))
+                    .child(format!("{:.0} %", s * 100.0))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_ui_scale_pref(s, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        let text_scale_value = self.state.prefs.text_scale;
+        let text_percent = format!("{:.0} %", text_scale_value * 100.0);
+        let text_presets: Vec<AnyElement> = [0.9f32, 1.0, 1.1, 1.25, 1.4]
+            .into_iter()
+            .map(|s| {
+                let active = (text_scale_value - s).abs() < 0.005;
+                div()
+                    .id(SharedString::from(format!("text-scale-preset-{:.0}", s * 100.0)))
+                    .px(px(9.))
+                    .py(px(4.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if active { navy() } else { rule_soft() })
+                    .bg(if active { ok_bg() } else { paper3() })
+                    .font_family(MONO)
+                    .text_size(fs(8.5))
+                    .text_color(if active { navy() } else { ink_soft() })
+                    .cursor_pointer()
+                    .hover(|d| d.border_color(navy()))
+                    .child(format!("{:.0} %", s * 100.0))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+                        this.set_text_scale_pref(s, cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w_full()
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_2()
+                    .child(label_section("TEMA"))
+                    .child(
+                        div()
+                            .text_size(fs(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(ink())
+                            .child("Colores de la aplicación"),
+                    )
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(fs(8.5))
+                            .text_color(mute())
+                            .child("Cambia toda la interfaz entre Papel (claro) y Noche (oscuro); las consolas mantienen su fondo oscuro. Se guarda en prefs.txt (theme)."),
+                    )
+                    .child(div().flex().flex_row().flex_wrap().gap_3().items_stretch().children(theme_options)),
+            )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_2()
+                    .child(label_section("ESCALA DE LA INTERFAZ"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_4()
+                            .w_full()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .flex_1()
+                                    .child(
+                                        div()
+                                            .text_size(fs(11.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(ink())
+                                            .child("Tamaño de la interfaz"),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(MONO)
+                                            .text_size(fs(8.5))
+                                            .text_color(mute())
+                                            .child("Agranda o reduce textos, iconos, espaciados y controles (80–160 %). Se guarda en prefs.txt (ui_scale) y se aplica al instante."),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(btn_secondary(
+                                        "ui-scale-minus",
+                                        "−",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            let current = this.state.prefs.ui_scale;
+                                            this.set_ui_scale_pref(current - 0.05, cx);
+                                        }),
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .justify_center()
+                                            .w(px(64.))
+                                            .font_family(MONO)
+                                            .text_size(fs(12.))
+                                            .text_color(ink())
+                                            .child(scale_percent),
+                                    )
+                                    .child(btn_secondary(
+                                        "ui-scale-plus",
+                                        "＋",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            let current = this.state.prefs.ui_scale;
+                                            this.set_ui_scale_pref(current + 0.05, cx);
+                                        }),
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .mr(px(4.))
+                                    .font_family(MONO)
+                                    .text_size(fs(8.))
+                                    .text_color(mute())
+                                    .child("PREAJUSTES"),
+                            )
+                            .children(scale_presets),
+                    ),
+            )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_2()
+                    .child(label_section("TAMAÑO DEL TEXTO"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_4()
+                            .w_full()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .flex_1()
+                                    .child(
+                                        div()
+                                            .text_size(fs(11.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(ink())
+                                            .child("Tipografía más grande o más pequeña"),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(MONO)
+                                            .text_size(fs(8.5))
+                                            .text_color(mute())
+                                            .child("Escala solo los textos (85–150 %) sin agrandar botones ni paneles. Combínalo con la escala de interfaz. Se guarda en prefs.txt (text_scale)."),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(btn_secondary(
+                                        "text-scale-minus",
+                                        "−",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            let current = this.state.prefs.text_scale;
+                                            this.set_text_scale_pref(current - 0.05, cx);
+                                        }),
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .justify_center()
+                                            .w(px(64.))
+                                            .font_family(MONO)
+                                            .text_size(fs(12.))
+                                            .text_color(ink())
+                                            .child(text_percent),
+                                    )
+                                    .child(btn_secondary(
+                                        "text-scale-plus",
+                                        "＋",
+                                        cx.listener(|this, _: &ClickEvent, _window, cx| {
+                                            let current = this.state.prefs.text_scale;
+                                            this.set_text_scale_pref(current + 0.05, cx);
+                                        }),
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .mr(px(4.))
+                                    .font_family(MONO)
+                                    .text_size(fs(8.))
+                                    .text_color(mute())
+                                    .child("PREAJUSTES"),
+                            )
+                            .children(text_presets),
+                    ),
+            )
+            .child(
+                card_pad()
+                    .w_full()
+                    .gap_1()
+                    .child(label_section("CÓMO SE COMBINAN"))
+                    .child(
+                        div()
+                            .text_size(fs(9.5))
+                            .text_color(ink_soft())
+                            .child("La escala de interfaz multiplica todas las medidas (controles, iconos y texto). El tamaño del texto multiplica solo la tipografía, ideal si quieres leer mejor sin que las tarjetas crezcan. El tema cambia la paleta completa y se recuerda entre sesiones."),
+                    ),
+            )
     }
 
     fn settings_general(&mut self, cx: &mut Context<Self>) -> Div {
@@ -322,7 +643,7 @@ impl CubeDeck {
             )
             .child(
                 div()
-                    .text_size(px(9.5))
+                    .text_size(fs(9.5))
                     .text_color(ink_soft())
                     .child("Todo lo que crea CubeDeck vive aquí: instancias, proyectos, jars descargados, backups y logs. Si cambias la ruta no se mueve nada; lo existente se queda donde está."),
             )
@@ -344,7 +665,7 @@ impl CubeDeck {
                             .border_1()
                             .border_color(rule_soft())
                             .font_family(MONO)
-                            .text_size(px(9.5))
+                            .text_size(fs(9.5))
                             .text_color(ink())
                             .child(glyph("▭", mute(), 12.))
                             .child(root_display),
@@ -407,7 +728,7 @@ impl CubeDeck {
                     .border_1()
                     .border_color(if active { navy() } else { rule_soft() })
                     .bg(if active { ok_bg() } else { paper3() })
-                    .text_size(px(9.5))
+                    .text_size(fs(9.5))
                     .text_color(if active { navy() } else { ink_soft() })
                     .cursor_pointer()
                     .hover(|s| s.border_color(navy()))
@@ -421,121 +742,12 @@ impl CubeDeck {
             })
             .collect();
 
-        let scale = self.state.prefs.ui_scale;
-        let scale_percent = format!("{:.0} %", scale * 100.0);
-        let scale_presets: Vec<AnyElement> = [0.9f32, 1.0, 1.1, 1.15, 1.25, 1.5]
-            .into_iter()
-            .map(|s| {
-                let active = (scale - s).abs() < 0.005;
-                div()
-                    .id(SharedString::from(format!("ui-scale-preset-{:.0}", s * 100.0)))
-                    .px(px(9.))
-                    .py(px(4.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(if active { navy() } else { rule_soft() })
-                    .bg(if active { ok_bg() } else { paper3() })
-                    .font_family(MONO)
-                    .text_size(px(8.5))
-                    .text_color(if active { navy() } else { ink_soft() })
-                    .cursor_pointer()
-                    .hover(|d| d.border_color(navy()))
-                    .child(format!("{:.0} %", s * 100.0))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-                        this.set_ui_scale_pref(s, cx);
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        let scale_card = card_pad()
-            .w_full()
-            .gap_2()
-            .child(label_section("ESCALA DE LA INTERFAZ"))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .w_full()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .flex_1()
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(ink())
-                                    .child("Tamaño de la interfaz"),
-                            )
-                            .child(
-                                div()
-                                    .font_family(MONO)
-                                    .text_size(px(8.5))
-                                    .text_color(mute())
-                                    .child("Agranda o reduce textos, iconos, espaciados y controles. Se guarda en prefs.txt (ui_scale) y se aplica al instante."),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(btn_secondary(
-                                "ui-scale-minus",
-                                "−",
-                                cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    let current = this.state.prefs.ui_scale;
-                                    this.set_ui_scale_pref(current - 0.05, cx);
-                                }),
-                            ))
-                            .child(
-                                div()
-                                    .flex()
-                                    .justify_center()
-                                    .w(px(64.))
-                                    .font_family(MONO)
-                                    .text_size(px(12.))
-                                    .text_color(ink())
-                                    .child(scale_percent),
-                            )
-                            .child(btn_secondary(
-                                "ui-scale-plus",
-                                "＋",
-                                cx.listener(|this, _: &ClickEvent, _window, cx| {
-                                    let current = this.state.prefs.ui_scale;
-                                    this.set_ui_scale_pref(current + 0.05, cx);
-                                }),
-                            )),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_wrap()
-                    .gap_1()
-                    .child(
-                        div()
-                            .mr(px(4.))
-                            .font_family(MONO)
-                            .text_size(px(8.))
-                            .text_color(mute())
-                            .child("PREAJUSTES"),
-                    )
-                    .children(scale_presets),
-            );
-
         div()
             .flex()
             .flex_col()
             .gap_3()
             .w_full()
             .child(root_card)
-            .child(scale_card)
             .child(
                 card_pad()
                     .w_full()
@@ -556,8 +768,8 @@ impl CubeDeck {
                                     .flex()
                                     .flex_col()
                                     .gap(px(2.))
-                                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child("Tipo de servidor por defecto"))
-                                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("el asistente lo preselecciona")),
+                                    .child(div().text_size(fs(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child("Tipo de servidor por defecto"))
+                                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("el asistente lo preselecciona")),
                             )
                             .child(div().flex().items_center().gap_1().children(kind_chips)),
                     )
@@ -594,8 +806,8 @@ impl CubeDeck {
                             .gap(px(1.))
                             .flex_1()
                             .min_w(px(0.))
-                            .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(label))
-                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(j.path.clone())),
+                            .child(div().text_size(fs(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(label))
+                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(j.path.clone())),
                     )
                     .child(chip(j.source.clone()))
                     .when(in_use, |d| d.child(pill("EN USO", ok_bg(), navy())))
@@ -644,7 +856,7 @@ impl CubeDeck {
                             )),
                     )
                     .when(java_rows.is_empty(), |d| {
-                        d.child(div().p(px(16.)).text_size(px(10.)).text_color(mute()).child("No se detectó ningún Java en PATH, JAVA_HOME ni Program Files (Temurin, GraalVM, Oracle…). Instala un JDK o escribe la ruta completa abajo."))
+                        d.child(div().p(px(16.)).text_size(fs(10.)).text_color(mute()).child("No se detectó ningún Java en PATH, JAVA_HOME ni Program Files (Temurin, GraalVM, Oracle…). Instala un JDK o escribe la ruta completa abajo."))
                     })
                     .children(java_rows),
             )
@@ -655,7 +867,7 @@ impl CubeDeck {
                     .child(label_section("JAVA POR DEFECTO"))
                     .child(self.settings_input_row("Ejecutable de Java", "ruta completa o «java» para usar el del PATH", Field::SettingsDefaultJava, true, 380., cx))
                     .child(self.settings_input_row("Límite de memoria por instancia (MB)", "el asistente no permite superar este valor", Field::SettingsMaxMemory, true, 120., cx))
-                    .child(div().pt(px(4.)).text_size(px(9.)).text_color(mute()).child("La detección sondea PATH, JAVA_HOME y fabricantes en Program Files. El valor por defecto se guarda en SQLite y en prefs.txt (clave java).")),
+                    .child(div().pt(px(4.)).text_size(fs(9.)).text_color(mute()).child("La detección sondea PATH, JAVA_HOME y fabricantes en Program Files. El valor por defecto se guarda en SQLite y en prefs.txt (clave java).")),
             )
     }
 
@@ -697,7 +909,7 @@ impl CubeDeck {
                         |this| this.state.board.settings.stop_all_on_close = !this.state.board.settings.stop_all_on_close,
                     )),
             )
-            .child(div().pt(px(4.)).font_family(MONO).text_size(px(8.)).text_color(mute()).child("Estos valores se aplican a la siguiente instancia creada desde el asistente."))
+            .child(div().pt(px(4.)).font_family(MONO).text_size(fs(8.)).text_color(mute()).child("Estos valores se aplican a la siguiente instancia creada desde el asistente."))
     }
 
     fn settings_plugins(&mut self, cx: &mut Context<Self>) -> Div {
@@ -722,7 +934,7 @@ impl CubeDeck {
                         cx,
                         |this| this.state.board.settings.share_jars = !this.state.board.settings.share_jars,
                     ))
-                    .child(div().pt(px(4.)).text_size(px(9.)).text_color(mute()).child("Los plugins de proyecto se guardan en library/<proyecto>/ y se sincronizan a las instancias con «Sincronizar copia».")),
+                    .child(div().pt(px(4.)).text_size(fs(9.)).text_color(mute()).child("Los plugins de proyecto se guardan en library/<proyecto>/ y se sincronizan a las instancias con «Sincronizar copia».")),
             )
     }
 
@@ -754,8 +966,8 @@ impl CubeDeck {
                             .py(px(8.))
                             .border_b_1()
                             .border_color(rule_soft())
-                            .child(div().font_family(MONO).text_size(px(9.)).text_color(navy()).w(px(110.)).child(name))
-                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).flex_1().child(desc))
+                            .child(div().font_family(MONO).text_size(fs(9.)).text_color(navy()).w(px(110.)).child(name))
+                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).flex_1().child(desc))
                     })),
             )
             .child(
@@ -774,8 +986,8 @@ impl CubeDeck {
                                     .flex()
                                     .flex_col()
                                     .gap(px(2.))
-                                    .child(div().text_size(px(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child("Tamaño de letra del editor"))
-                                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("actual: {font_size} px · se guarda en prefs.txt"))),
+                                    .child(div().text_size(fs(10.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child("Tamaño de letra del editor"))
+                                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(format!("actual: {font_size} px · se guarda en prefs.txt"))),
                             )
                             .child(
                                 div()
@@ -791,7 +1003,7 @@ impl CubeDeck {
                                             cx.notify();
                                         }),
                                     ))
-                                    .child(div().font_family(MONO).text_size(px(10.)).text_color(ink()).w(px(24.)).child(font_size.to_string()))
+                                    .child(div().font_family(MONO).text_size(fs(10.)).text_color(ink()).w(px(24.)).child(font_size.to_string()))
                                     .child(btn_secondary(
                                         "editor-font-plus",
                                         "＋",
@@ -803,7 +1015,7 @@ impl CubeDeck {
                                     )),
                             ),
                     )
-                    .child(div().text_size(px(9.)).text_color(mute()).child("El editor abre config.yml de la instancia activa y los config.yml de sus plugins. Valida con cfg al guardar: si hay un error muestra la línea y no escribe el archivo.")),
+                    .child(div().text_size(fs(9.)).text_color(mute()).child("El editor abre config.yml de la instancia activa y los config.yml de sus plugins. Valida con cfg al guardar: si hay un error muestra la línea y no escribe el archivo.")),
             )
     }
 
@@ -824,7 +1036,7 @@ impl CubeDeck {
                     .border_b_1()
                     .border_color(rule_soft())
                     .child(glyph("▭", navy(), 12.))
-                    .child(div().font_family(MONO).text_size(px(9.)).text_color(ink()).flex_1().child(target.clone()))
+                    .child(div().font_family(MONO).text_size(fs(9.)).text_color(ink()).flex_1().child(target.clone()))
                     .child(btn_ghost(
                         SharedString::from(format!("deploy-del-{i}")),
                         "Quitar",
@@ -896,7 +1108,7 @@ impl CubeDeck {
                             ),
                     )
                     .when(rows.is_empty(), |d| {
-                        d.child(div().p(px(16.)).text_size(px(10.)).text_color(mute()).child("Sin destinos configurados. Añade una carpeta local o de red; al desplegar se copia la instancia completa y se registra el evento."))
+                        d.child(div().p(px(16.)).text_size(fs(10.)).text_color(mute()).child("Sin destinos configurados. Añade una carpeta local o de red; al desplegar se copia la instancia completa y se registra el evento."))
                     })
                     .children(rows),
             )
@@ -905,8 +1117,8 @@ impl CubeDeck {
                     .w_full()
                     .gap_1()
                     .child(label_section("CÓMO FUNCIONA"))
-                    .child(div().text_size(px(9.5)).text_color(ink_soft()).child("Desplegar copia la carpeta de la instancia en cada destino como <destino>/<nombre-instancia>, sobrescribiendo archivos. Los destinos se guardan en prefs.txt (clave deploy)."))
-                    .child(div().text_size(px(9.5)).text_color(mute()).child("Se recomienda detener la instancia antes de desplegar para que los mundos y la configuración estén consistentes.")),
+                    .child(div().text_size(fs(9.5)).text_color(ink_soft()).child("Desplegar copia la carpeta de la instancia en cada destino como <destino>/<nombre-instancia>, sobrescribiendo archivos. Los destinos se guardan en prefs.txt (clave deploy)."))
+                    .child(div().text_size(fs(9.5)).text_color(mute()).child("Se recomienda detener la instancia antes de desplegar para que los mundos y la configuración estén consistentes.")),
             )
     }
 
@@ -933,8 +1145,8 @@ impl CubeDeck {
                             this.state.persist_prefs();
                         },
                     ))
-                    .child(div().pt(px(4.)).text_size(px(9.5)).text_color(mute()).child("La consola guarda hasta 8000 líneas en memoria por sesión. Los eventos de Cubedeck se persisten en SQLite y el log unificado se puede exportar a <raíz>/logs/session-*.log."))
-                    .child(div().text_size(px(9.5)).text_color(mute()).child("El lector de consola usa stdout, stderr y stdin del proceso Java; los comandos se envían con Enter desde la vista Consola.")),
+                    .child(div().pt(px(4.)).text_size(fs(9.5)).text_color(mute()).child("La consola guarda hasta 8000 líneas en memoria por sesión. Los eventos de Cubedeck se persisten en SQLite y el log unificado se puede exportar a <raíz>/logs/session-*.log."))
+                    .child(div().text_size(fs(9.5)).text_color(mute()).child("El lector de consola usa stdout, stderr y stdin del proceso Java; los comandos se envían con Enter desde la vista Consola.")),
             )
     }
 
@@ -953,8 +1165,8 @@ impl CubeDeck {
                     .w_full()
                     .gap_2()
                     .child(label_section("VERSIÓN DE CUBEDECK"))
-                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(26.)).text_color(ink()).child(format!("v{}", crate::state::APP_VERSION)))
-                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child("canal: releases de github.com/Jozeeh/cubedeck"))
+                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(fs(26.)).text_color(ink()).child(format!("v{}", crate::state::APP_VERSION)))
+                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).child("canal: releases de github.com/Jozeeh/cubedeck"))
                     .child(
                         div()
                             .flex()
@@ -971,7 +1183,7 @@ impl CubeDeck {
                             .child(
                                 div()
                                     .font_family(MONO)
-                                    .text_size(px(8.5))
+                                    .text_size(fs(8.5))
                                     .text_color(if is_error { red() } else { ink_soft() })
                                     .child(status),
                             ),
@@ -982,8 +1194,8 @@ impl CubeDeck {
                     .w_full()
                     .gap_1()
                     .child(label_section("NOTAS"))
-                    .child(div().text_size(px(9.5)).text_color(ink_soft()).child("La comprobación consulta la última release publicada en GitHub. Si el repositorio todavía no tiene releases, se muestra la versión actual sin error."))
-                    .child(div().text_size(px(9.5)).text_color(mute()).child("La versión compilada se obtiene del paquete (Cargo.toml) y se muestra también en la barra de estado.")),
+                    .child(div().text_size(fs(9.5)).text_color(ink_soft()).child("La comprobación consulta la última release publicada en GitHub. Si el repositorio todavía no tiene releases, se muestra la versión actual sin error."))
+                    .child(div().text_size(fs(9.5)).text_color(mute()).child("La versión compilada se obtiene del paquete (Cargo.toml) y se muestra también en la barra de estado.")),
             )
     }
 }

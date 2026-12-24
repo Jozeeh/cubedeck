@@ -7,7 +7,7 @@ use std::process::Command;
 
 use chrono::{Local, TimeZone};
 use gpui::prelude::*;
-use gpui::{div, rgb, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
+use gpui::{div, AnyElement, ClickEvent, Context, Div, FontWeight, SharedString, Window};
 
 use super::home::{kind_version, provider_label};
 use super::project::level_color;
@@ -146,7 +146,7 @@ impl CubeDeck {
                     .px(px(12.))
                     .border_b(px(2.))
                     .border_color(if active { navy() } else { rgba(0x00000000) })
-                    .text_size(px(10.))
+                    .text_size(fs(10.))
                     .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                     .text_color(if active { navy() } else { mute() })
                     .cursor_pointer()
@@ -184,7 +184,7 @@ impl CubeDeck {
             .border_color(rule_soft())
             .child(div().flex().items_center().h_full().children(tabs))
             .child(div().flex_1())
-            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(info))
+            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(info))
     }
 
     fn inst_header(&self, inst: &model::Instance, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -225,7 +225,7 @@ impl CubeDeck {
                                 div()
                                     .font_family(DISPLAY)
                                     .font_weight(FontWeight::BOLD)
-                                    .text_size(px(24.))
+                                    .text_size(fs(24.))
                                     .text_color(ink())
                                     .child(inst.name.clone()),
                             )
@@ -234,7 +234,7 @@ impl CubeDeck {
                                 d.child(pill(
                                     format!("DESCARGANDO {}", download.clone().unwrap_or_default().to_uppercase()),
                                     warn_bg(),
-                                    rgb(0x8A5A10),
+                                    amber(),
                                 ))
                             }),
                     ),
@@ -325,8 +325,8 @@ impl CubeDeck {
                         .child(label_section(label))
                         .child(glyph(glyph_str, navy(), 12.)),
                 )
-                .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(19.)).text_color(ink()).child(value))
-                .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(sub))
+                .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(fs(19.)).text_color(ink()).child(value))
+                .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(sub))
         };
 
         let metrics = div()
@@ -352,7 +352,7 @@ impl CubeDeck {
         let avg = if history.is_empty() { 0.0 } else { history.iter().sum::<f32>() / history.len() as f32 };
         let current = history.last().cloned().unwrap_or(0.0);
         let bars: Vec<Div> = if history.is_empty() {
-            vec![div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child("Sin muestras de CPU todavía. Arranca la instancia para ver la gráfica.")]
+            vec![div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).child("Sin muestras de CPU todavía. Arranca la instancia para ver la gráfica.")]
         } else {
             history
                 .iter()
@@ -385,9 +385,9 @@ impl CubeDeck {
                             .items_center()
                             .gap_2()
                             .child(div().w(px(8.)).h(px(8.)).rounded(px(1.)).bg(rule()))
-                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("media {avg:.0} %")))
+                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(format!("media {avg:.0} %")))
                             .child(div().w(px(8.)).h(px(8.)).rounded(px(1.)).bg(navy()))
-                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("ahora {current:.0} % · máx {max_val:.0} %"))),
+                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(format!("ahora {current:.0} % · máx {max_val:.0} %"))),
                     ),
             )
             .child(
@@ -416,9 +416,9 @@ impl CubeDeck {
                     .flex()
                     .items_start()
                     .gap_2()
-                    .child(div().flex_none().font_family(MONO).text_size(px(8.)).text_color(console_dim()).child(l.stamp.clone()))
-                    .child(div().flex_none().w(px(34.)).font_family(MONO).text_size(px(8.)).text_color(level_color(l.level)).child(l.level.label()))
-                    .child(div().flex_1().font_family(MONO).text_size(px(8.)).text_color(level_color(l.level)).child(l.message.clone()))
+                    .child(div().flex_none().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child(l.stamp.clone()))
+                    .child(div().flex_none().w(px(34.)).font_family(MONO).text_size(fs(8.)).text_color(level_color(l.level)).child(l.level.label()))
+                    .child(div().flex_1().font_family(MONO).text_size(fs(8.)).text_color(level_color(l.level)).child(l.message.clone()))
             })
             .collect();
         let console_preview = console_panel()
@@ -437,8 +437,8 @@ impl CubeDeck {
                     .bg(console_head())
                     .border_b_1()
                     .border_color(console_rule())
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(console_info()).child("● consola en vivo"))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(console_dim()).child(format!("últimas {}", preview_lines.len()))),
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(console_info()).child("● consola en vivo"))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child(format!("últimas {}", preview_lines.len()))),
             )
             .child(
                 div()
@@ -451,7 +451,7 @@ impl CubeDeck {
                     .py(px(8.))
                     .overflow_hidden()
                     .when(preview_lines.is_empty(), |d| {
-                        d.child(div().font_family(MONO).text_size(px(8.5)).text_color(console_dim()).child("Sin salida. Enciende la instancia para ver su consola aquí."))
+                        d.child(div().font_family(MONO).text_size(fs(8.5)).text_color(console_dim()).child("Sin salida. Enciende la instancia para ver su consola aquí."))
                     })
                     .children(preview_lines),
             );
@@ -502,7 +502,7 @@ impl CubeDeck {
                             .rounded(px(4.))
                             .bg(ok_bg())
                             .font_family(MONO)
-                            .text_size(px(8.))
+                            .text_size(fs(8.))
                             .text_color(navy())
                             .child(name.chars().next().unwrap_or('?').to_uppercase().to_string()),
                     )
@@ -512,11 +512,11 @@ impl CubeDeck {
                             .flex_col()
                             .flex_1()
                             .gap(px(1.))
-                            .child(div().text_size(px(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(name.clone()))
+                            .child(div().text_size(fs(9.5)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(name.clone()))
                             .child(
                                 div()
                                     .font_family(MONO)
-                                    .text_size(px(7.5))
+                                    .text_size(fs(7.5))
                                     .text_color(mute())
                                     .child(format!("conectado {} · ping —", crate::state::stamp_for(*joined))),
                             ),
@@ -534,10 +534,10 @@ impl CubeDeck {
                     .justify_between()
                     .w_full()
                     .child(label_section(format!("JUGADORES · {}", players.len())))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("se detectan en la consola")),
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("se detectan en la consola")),
             )
             .when(player_rows.is_empty(), |d| {
-                d.child(div().py(px(4.)).text_size(px(9.)).text_color(mute()).child("Ningún jugador conectado."))
+                d.child(div().py(px(4.)).text_size(fs(9.)).text_color(mute()).child("Ningún jugador conectado."))
             })
             .children(player_rows);
 
@@ -553,7 +553,7 @@ impl CubeDeck {
             .map(|ev| {
                 let color = match crate::state::level_for_kind(&ev.kind) {
                     mc::Level::Error => red(),
-                    mc::Level::Warn => rgb(0x9A6A12),
+                    mc::Level::Warn => amber(),
                     _ => navy(),
                 };
                 div()
@@ -561,9 +561,9 @@ impl CubeDeck {
                     .items_center()
                     .gap_2()
                     .py(px(2.))
-                    .child(div().font_family(MONO).text_size(px(7.5)).text_color(mute()).w(px(32.)).child(crate::state::stamp_for(ev.at)))
+                    .child(div().font_family(MONO).text_size(fs(7.5)).text_color(mute()).w(px(32.)).child(crate::state::stamp_for(ev.at)))
                     .child(dot(color))
-                    .child(div().text_size(px(9.)).text_color(ink_soft()).flex_1().child(ev.message.clone()))
+                    .child(div().text_size(fs(9.)).text_color(ink_soft()).flex_1().child(ev.message.clone()))
             })
             .collect();
         let activity_card = card_pad()
@@ -572,7 +572,7 @@ impl CubeDeck {
             .gap_1()
             .child(label_section("ACTIVIDAD"))
             .when(event_rows.is_empty(), |d| {
-                d.child(div().py(px(4.)).text_size(px(9.)).text_color(mute()).child("Sin eventos para esta instancia."))
+                d.child(div().py(px(4.)).text_size(fs(9.)).text_color(mute()).child("Sin eventos para esta instancia."))
             })
             .children(event_rows);
 
@@ -614,7 +614,7 @@ impl CubeDeck {
             .border_1()
             .border_color(if focused { gpui::rgb(0x4F7BA6) } else { console_rule() })
             .font_family(MONO)
-            .text_size(px(9.))
+            .text_size(fs(9.))
             .text_color(if empty { console_dim() } else { console_ink() })
             .cursor_text()
             .child(if empty { "escribe un comando…".to_string() } else { value })
@@ -636,9 +636,9 @@ impl CubeDeck {
                     .flex()
                     .items_start()
                     .gap_2()
-                    .child(div().flex_none().font_family(MONO).text_size(px(8.)).text_color(console_dim()).child(l.stamp.clone()))
-                    .child(div().flex_none().w(px(38.)).font_family(MONO).text_size(px(8.)).text_color(level_color(l.level)).child(l.level.label()))
-                    .child(div().flex_1().font_family(MONO).text_size(px(8.5)).text_color(level_color(l.level)).child(l.message.clone()))
+                    .child(div().flex_none().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child(l.stamp.clone()))
+                    .child(div().flex_none().w(px(38.)).font_family(MONO).text_size(fs(8.)).text_color(level_color(l.level)).child(l.level.label()))
+                    .child(div().flex_1().font_family(MONO).text_size(fs(8.5)).text_color(level_color(l.level)).child(l.message.clone()))
             })
             .collect();
         let running = self.state.running.contains_key(&id);
@@ -666,8 +666,8 @@ impl CubeDeck {
                             .items_center()
                             .gap_2()
                             .child(div().w(px(6.)).h(px(6.)).rounded(px(3.)).bg(if running { console_ok() } else { console_dim() }))
-                            .child(div().font_family(MONO).text_size(px(8.5)).text_color(console_ink()).child(inst.name.clone()))
-                            .child(div().font_family(MONO).text_size(px(8.)).text_color(console_dim()).child(format!(
+                            .child(div().font_family(MONO).text_size(fs(8.5)).text_color(console_ink()).child(inst.name.clone()))
+                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child(format!(
                                 "{} · :{} · {state_text}",
                                 kind_version(inst).to_uppercase(),
                                 inst.port
@@ -678,7 +678,7 @@ impl CubeDeck {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().font_family(MONO).text_size(px(8.)).text_color(console_dim()).child(format!("{} líneas", lines.len())))
+                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child(format!("{} líneas", lines.len())))
                             .child(
                                 div()
                                     .id("inst-console-clear")
@@ -686,7 +686,7 @@ impl CubeDeck {
                                     .py(px(2.))
                                     .rounded(px(3.))
                                     .font_family(MONO)
-                                    .text_size(px(8.))
+                                    .text_size(fs(8.))
                                     .text_color(console_info())
                                     .cursor_pointer()
                                     .hover(|s| s.bg(console_rule()))
@@ -712,7 +712,7 @@ impl CubeDeck {
                     .overflow_y_scroll()
                     .track_scroll(&self.console_scroll)
                     .when(line_els.is_empty(), |d| {
-                        d.child(div().font_family(MONO).text_size(px(8.5)).text_color(console_dim()).child(
+                        d.child(div().font_family(MONO).text_size(fs(8.5)).text_color(console_dim()).child(
                             if running {
                                 "Proceso lanzado. Esperando salida del servidor…"
                             } else {
@@ -733,7 +733,7 @@ impl CubeDeck {
                     .bg(console_bg())
                     .border_t_1()
                     .border_color(console_rule())
-                    .child(div().font_family(MONO).text_size(px(9.)).text_color(console_dim()).child(">"))
+                    .child(div().font_family(MONO).text_size(fs(9.)).text_color(console_dim()).child(">"))
                     .child(input_box)
                     .child(
                         div()
@@ -747,13 +747,13 @@ impl CubeDeck {
                             .bg(navy())
                             .text_color(paper3())
                             .font_family(MONO)
-                            .text_size(px(8.5))
+                            .text_size(fs(8.5))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(0x183B5A)))
+                            .hover(|s| s.bg(navy_hover()))
                             .child("Enviar ↵")
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send_console_input(window, cx))),
                     )
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(console_dim()).child("se escribe en la entrada estándar del proceso")),
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(console_dim()).child("se escribe en la entrada estándar del proceso")),
             )
             .into_any_element()
     }
@@ -808,7 +808,7 @@ impl CubeDeck {
             .py(px(2.))
             .rounded(px(3.))
             .font_family(MONO)
-            .text_size(px(9.))
+            .text_size(fs(9.))
             .text_color(navy())
             .cursor_pointer()
             .hover(|s| s.bg(paper2()))
@@ -823,7 +823,7 @@ impl CubeDeck {
         for (i, part) in parts.iter().enumerate() {
             let upto = parts[..=i].join("/");
             let seg = part.to_string();
-            crumbs.push(div().font_family(MONO).text_size(px(9.)).text_color(rule()).child("›").into_any_element());
+            crumbs.push(div().font_family(MONO).text_size(fs(9.)).text_color(rule()).child("›").into_any_element());
             crumbs.push(
                 div()
                     .id(SharedString::from(format!("crumb-{i}")))
@@ -831,7 +831,7 @@ impl CubeDeck {
                     .py(px(2.))
                     .rounded(px(3.))
                     .font_family(MONO)
-                    .text_size(px(9.))
+                    .text_size(fs(9.))
                     .text_color(if i + 1 == parts.len() { ink() } else { navy() })
                     .cursor_pointer()
                     .hover(|s| s.bg(paper2()))
@@ -872,10 +872,10 @@ impl CubeDeck {
                     .border_color(rule_soft())
                     .cursor_pointer()
                     .hover(|s| s.bg(paper2()))
-                    .child(div().w(px(16.)).font_family(MONO).text_size(px(9.5)).text_color(if is_dir { navy() } else { mute() }).child(icon))
-                    .child(div().flex_1().min_w(px(0.)).text_size(px(10.)).text_color(if is_dir { navy() } else { ink() }).when(is_dir, |d| d.font_weight(FontWeight::SEMIBOLD)).child(name.clone()))
-                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).w(px(80.)).child(size_text))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).w(px(100.)).child(modified.clone()))
+                    .child(div().w(px(16.)).font_family(MONO).text_size(fs(9.5)).text_color(if is_dir { navy() } else { mute() }).child(icon))
+                    .child(div().flex_1().min_w(px(0.)).text_size(fs(10.)).text_color(if is_dir { navy() } else { ink() }).when(is_dir, |d| d.font_weight(FontWeight::SEMIBOLD)).child(name.clone()))
+                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).w(px(80.)).child(size_text))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).w(px(100.)).child(modified.clone()))
                     .child(
                         div()
                             .id(SharedString::from(format!("file-open-{name}")))
@@ -883,7 +883,7 @@ impl CubeDeck {
                             .py(px(2.))
                             .rounded(px(3.))
                             .font_family(MONO)
-                            .text_size(px(8.))
+                            .text_size(fs(8.))
                             .text_color(navy())
                             .cursor_pointer()
                             .hover(|s| s.bg(paper3()))
@@ -905,7 +905,7 @@ impl CubeDeck {
                             .py(px(2.))
                             .rounded(px(3.))
                             .font_family(MONO)
-                            .text_size(px(8.))
+                            .text_size(fs(8.))
                             .text_color(mute())
                             .cursor_pointer()
                             .hover(|s| s.bg(paper3()))
@@ -936,7 +936,7 @@ impl CubeDeck {
                             .py(px(2.))
                             .rounded(px(3.))
                             .font_family(MONO)
-                            .text_size(px(8.))
+                            .text_size(fs(8.))
                             .text_color(red())
                             .cursor_pointer()
                             .hover(|s| s.bg(err_bg()))
@@ -1056,7 +1056,7 @@ impl CubeDeck {
                     .border_b_1()
                     .border_color(rule_soft())
                     .font_family(MONO)
-                    .text_size(px(8.))
+                    .text_size(fs(8.))
                     .text_color(mute())
                     .child(div().w(px(16.)).child(""))
                     .child(div().flex_1().child("NOMBRE"))
@@ -1073,7 +1073,7 @@ impl CubeDeck {
                     .min_h(px(0.))
                     .overflow_y_scroll()
                     .when(rows.is_empty(), |d| {
-                        d.child(div().p(px(18.)).text_size(px(9.5)).text_color(mute()).child(if filter.is_empty() {
+                        d.child(div().p(px(18.)).text_size(fs(9.5)).text_color(mute()).child(if filter.is_empty() {
                             "Esta carpeta está vacía."
                         } else {
                             "Ningún archivo coincide con el filtro."
@@ -1093,7 +1093,7 @@ impl CubeDeck {
                     .border_color(rule_soft())
                     .bg(paper2())
                     .font_family(MONO)
-                    .text_size(px(8.))
+                    .text_size(fs(8.))
                     .text_color(mute())
                     .child(format!("{count} elementos · {}", format_bytes(total_size)))
                     .child("los .jar también se pueden copiar desde la vista Plugins"),
@@ -1156,8 +1156,8 @@ impl CubeDeck {
                             .gap(px(1.))
                             .flex_1()
                             .min_w(px(0.))
-                            .child(div().font_family(MONO).text_size(px(9.5)).text_color(ink()).child(name))
-                            .child(div().font_family(MONO).text_size(px(7.5)).text_color(mute()).child(format!("{file_name} · {size}"))),
+                            .child(div().font_family(MONO).text_size(fs(9.5)).text_color(ink()).child(name))
+                            .child(div().font_family(MONO).text_size(fs(7.5)).text_color(mute()).child(format!("{file_name} · {size}"))),
                     )
                     .child(
                         pill(
@@ -1169,7 +1169,7 @@ impl CubeDeck {
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(8.))
+                            .text_size(fs(8.))
                             .text_color(mute())
                             .w(px(110.))
                             .child(if running { "en marcha · recarga" } else { "se aplica al arrancar" }),
@@ -1212,7 +1212,7 @@ impl CubeDeck {
                             .py(px(2.))
                             .rounded(px(3.))
                             .font_family(MONO)
-                            .text_size(px(8.))
+                            .text_size(fs(8.))
                             .text_color(if running { navy() } else { mute() })
                             .cursor_pointer()
                             .hover(|s| s.bg(paper2()))
@@ -1271,7 +1271,7 @@ impl CubeDeck {
                             .flex_col()
                             .gap(px(2.))
                             .child(eyebrow(format!("PLUGINS DE {} · {active_n} / {total_n} ACTIVOS", inst.name.to_uppercase()), navy()))
-                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(dir.to_string_lossy().to_string())),
+                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(dir.to_string_lossy().to_string())),
                     )
                     .child(
                         div()
@@ -1320,11 +1320,11 @@ impl CubeDeck {
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(8.5))
+                            .text_size(fs(8.5))
                             .text_color(ink_soft())
                             .child("ZONA DE ARRASTRE · suelta un .jar o pulsa «Subir .jar»: se copia a /plugins y se valida su tamaño"),
                     )
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("alternar = .jar ↔ .jar.<sufijo>")),
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("alternar = .jar ↔ .jar.<sufijo>")),
             )
             .child(
                 card()
@@ -1336,7 +1336,7 @@ impl CubeDeck {
                         d.child(
                             div()
                                 .p(px(18.))
-                                .text_size(px(10.))
+                                .text_size(fs(10.))
                                 .text_color(mute())
                                 .child("No hay plugins en esta instancia. Sube un .jar para empezar; se guardará en la carpeta plugins de la instancia."),
                         )
@@ -1353,7 +1353,7 @@ impl CubeDeck {
                             .border_color(rule_soft())
                             .bg(paper2())
                             .font_family(MONO)
-                            .text_size(px(8.))
+                            .text_size(fs(8.))
                             .text_color(mute())
                             .child(format!("{active_n} activos sobre {total_n} · sufijo actual «.jar.{suffix}»"))
                             .child("hot-reload: se intenta «reload confirm»; los que no lo admiten requieren reinicio"),
@@ -1403,10 +1403,10 @@ impl CubeDeck {
                     .py(px(7.))
                     .border_b_1()
                     .border_color(rule_soft())
-                    .child(div().flex_none().font_family(MONO).text_size(px(9.)).text_color(ink()).flex_1().min_w(px(0.)).child(name.clone()))
+                    .child(div().flex_none().font_family(MONO).text_size(fs(9.)).text_color(ink()).flex_1().min_w(px(0.)).child(name.clone()))
                     .child(chip(kind.clone()))
-                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).w(px(70.)).child(size))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).w(px(110.)).child(modified))
+                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).w(px(70.)).child(size))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).w(px(110.)).child(modified))
                     .child(
                         div()
                             .id(SharedString::from(format!("backup-restore-{id_restore}")))
@@ -1417,7 +1417,7 @@ impl CubeDeck {
                             .border_color(rule())
                             .bg(paper3())
                             .font_family(MONO)
-                            .text_size(px(8.))
+                            .text_size(fs(8.))
                             .text_color(ink())
                             .cursor_pointer()
                             .hover(|s| s.bg(paper2()))
@@ -1441,7 +1441,7 @@ impl CubeDeck {
                             .py(px(3.))
                             .rounded(px(3.))
                             .font_family(MONO)
-                            .text_size(px(8.))
+                            .text_size(fs(8.))
                             .text_color(red())
                             .cursor_pointer()
                             .hover(|s| s.bg(err_bg()))
@@ -1479,7 +1479,7 @@ impl CubeDeck {
                             .flex_col()
                             .gap(px(2.))
                             .child(eyebrow(format!("BACKUPS DE {} · {}", inst.name.to_uppercase(), backups.len()), navy()))
-                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("zip con todo el contenido de la carpeta de la instancia")),
+                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("zip con todo el contenido de la carpeta de la instancia")),
                     )
                     .child(
                         div()
@@ -1515,7 +1515,7 @@ impl CubeDeck {
                         d.child(
                             div()
                                 .p(px(18.))
-                                .text_size(px(10.))
+                                .text_size(fs(10.))
                                 .text_color(mute())
                                 .child("Todavía no hay backups. Crea uno manual o programa copias automáticas en Programaciones."),
                         )
@@ -1533,18 +1533,18 @@ impl CubeDeck {
                 card_pad()
                     .gap_2()
                     .child(label_section("ESPACIO"))
-                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(19.)).text_color(navy()).child(format_bytes(total_size)))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("en {} backups · instancia {dir_size}", backups.len())))
+                    .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(fs(19.)).text_color(navy()).child(format_bytes(total_size)))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(format!("en {} backups · instancia {dir_size}", backups.len())))
                     .child(hrule_soft())
                     .child(label_section("POLÍTICA"))
-                    .child(div().text_size(px(9.5)).text_color(ink_soft()).child("Los backups se guardan en backups/<instancia>/ como zip. El origen se marca como manual o auto."))
-                    .child(div().text_size(px(9.5)).text_color(ink_soft()).child("Se recomienda detener la instancia antes de restaurar o desplegar. La restauración sustituye todo el contenido actual.")),
+                    .child(div().text_size(fs(9.5)).text_color(ink_soft()).child("Los backups se guardan en backups/<instancia>/ como zip. El origen se marca como manual o auto."))
+                    .child(div().text_size(fs(9.5)).text_color(ink_soft()).child("Se recomienda detener la instancia antes de restaurar o desplegar. La restauración sustituye todo el contenido actual.")),
             )
             .child(
                 card_pad()
                     .gap_1()
                     .child(label_section("RETENCIÓN"))
-                    .child(div().text_size(px(9.5)).text_color(mute()).child("Se conservan todas las copias hasta que las borres manualmente. Programa backups periódicos en Programaciones para no depender de copias manuales.")),
+                    .child(div().text_size(fs(9.5)).text_color(mute()).child("Se conservan todas las copias hasta que las borres manualmente. Programa backups periódicos en Programaciones para no depender de copias manuales.")),
             );
 
         div()
@@ -1591,7 +1591,7 @@ impl CubeDeck {
                     .bg(if on { navy() } else { paper3() })
                     .text_color(if on { paper3() } else { mute() })
                     .font_family(MONO)
-                    .text_size(px(8.5))
+                    .text_size(fs(8.5))
                     .cursor_pointer()
                     .child(*d)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -1612,7 +1612,7 @@ impl CubeDeck {
                     .justify_between()
                     .w_full()
                     .child(label_section("NUEVA TAREA PROGRAMADA"))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("hora local · se ejecuta una vez por minuto")),
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("hora local · se ejecuta una vez por minuto")),
             )
             .child(
                 div()
@@ -1629,7 +1629,7 @@ impl CubeDeck {
                             .border_1()
                             .border_color(if kind == ScheduleKind::Backup { navy() } else { rule_soft() })
                             .bg(if kind == ScheduleKind::Backup { ok_bg() } else { paper3() })
-                            .text_size(px(9.5))
+                            .text_size(fs(9.5))
                             .text_color(if kind == ScheduleKind::Backup { navy() } else { ink_soft() })
                             .cursor_pointer()
                             .child("◈ Backup")
@@ -1647,7 +1647,7 @@ impl CubeDeck {
                             .border_1()
                             .border_color(if kind == ScheduleKind::Restart { navy() } else { rule_soft() })
                             .bg(if kind == ScheduleKind::Restart { ok_bg() } else { paper3() })
-                            .text_size(px(9.5))
+                            .text_size(fs(9.5))
                             .text_color(if kind == ScheduleKind::Restart { navy() } else { ink_soft() })
                             .cursor_pointer()
                             .child("↻ Reinicio")
@@ -1657,11 +1657,11 @@ impl CubeDeck {
                             })),
                     )
                     .child(div().w(px(1.)).h(px(20.)).bg(rule_soft()))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("HORA"))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("HORA"))
                     .child(hour_input)
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(rule()).child(":"))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(rule()).child(":"))
                     .child(minute_input)
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("DÍAS"))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("DÍAS"))
                     .children(day_buttons)
                     .child(div().flex_1())
                     .child(btn_primary(
@@ -1696,7 +1696,7 @@ impl CubeDeck {
                     )),
             )
             .when(self.schedule_error.is_some(), |d| {
-                d.child(div().text_size(px(9.5)).text_color(red()).child(self.schedule_error.clone().unwrap_or_default()))
+                d.child(div().text_size(fs(9.5)).text_color(red()).child(self.schedule_error.clone().unwrap_or_default()))
             });
 
         let mine: Vec<schedule::Schedule> = self
@@ -1731,11 +1731,11 @@ impl CubeDeck {
                             .flex_col()
                             .gap(px(1.))
                             .flex_1()
-                            .child(div().font_family(MONO).text_size(px(9.5)).text_color(ink()).child(label))
+                            .child(div().font_family(MONO).text_size(fs(9.5)).text_color(ink()).child(label))
                             .child(
                                 div()
                                     .font_family(MONO)
-                                    .text_size(px(8.))
+                                    .text_size(fs(8.))
                                     .text_color(mute())
                                     .child(format!("próxima: {} · {countdown}", next.format("%a %d %b %H:%M"))),
                             ),
@@ -1806,9 +1806,9 @@ impl CubeDeck {
                     .items_center()
                     .gap_2()
                     .py(px(3.))
-                    .child(div().font_family(MONO).text_size(px(7.5)).text_color(mute()).w(px(70.)).child(format!("{} {}", Local.timestamp_opt(ev.at, 0).single().map(|d| d.format("%d/%m").to_string()).unwrap_or_default(), crate::state::stamp_for(ev.at))))
+                    .child(div().font_family(MONO).text_size(fs(7.5)).text_color(mute()).w(px(70.)).child(format!("{} {}", Local.timestamp_opt(ev.at, 0).single().map(|d| d.format("%d/%m").to_string()).unwrap_or_default(), crate::state::stamp_for(ev.at))))
                     .child(dot(if ev.kind == "error" { red() } else { navy() }))
-                    .child(div().text_size(px(9.)).text_color(ink_soft()).flex_1().child(ev.message.clone()))
+                    .child(div().text_size(fs(9.)).text_color(ink_soft()).flex_1().child(ev.message.clone()))
             })
             .collect();
 
@@ -1841,7 +1841,7 @@ impl CubeDeck {
                                 card()
                                     .w_full()
                                     .when(rows.is_empty(), |d| {
-                                        d.child(div().p(px(18.)).text_size(px(10.)).text_color(mute()).child("Sin tareas programadas. Añade un reinicio o un backup con la hora y los días de la semana."))
+                                        d.child(div().p(px(18.)).text_size(fs(10.)).text_color(mute()).child("Sin tareas programadas. Añade un reinicio o un backup con la hora y los días de la semana."))
                                     })
                                     .children(rows),
                             ),
@@ -1853,11 +1853,11 @@ impl CubeDeck {
                             .gap_2()
                             .child(label_section("ÚLTIMAS EJECUCIONES"))
                             .when(run_rows.is_empty(), |d| {
-                                d.child(div().text_size(px(9.)).text_color(mute()).child("Todavía no se ha ejecutado ninguna tarea."))
+                                d.child(div().text_size(fs(9.)).text_color(mute()).child("Todavía no se ha ejecutado ninguna tarea."))
                             })
                             .children(run_rows)
                             .child(hrule_soft())
-                            .child(div().text_size(px(9.)).text_color(mute()).child("Nota: si hay jugadores en pruebas, el reinicio espera al momento de la tarea. Un fallo queda reflejado aquí y en Actividad.")),
+                            .child(div().text_size(fs(9.)).text_color(mute()).child("Nota: si hay jugadores en pruebas, el reinicio espera al momento de la tarea. Un fallo queda reflejado aquí y en Actividad.")),
                     ),
             )
             .into_any_element()
@@ -1893,16 +1893,16 @@ impl CubeDeck {
                     .child(label_section("PUERTO DEL SERVIDOR"))
                     .child(pill(if occupied { "OCUPADO" } else { "LIBRE" }, if occupied { err_bg() } else { ok_bg() }, if occupied { red() } else { navy() })),
             )
-            .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(26.)).text_color(ink()).child(format!(":{}", inst.port)))
-            .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child(format!("host 127.0.0.1 · {}", if running { "proceso en marcha" } else { "proceso detenido" })));
+            .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(fs(26.)).text_color(ink()).child(format!(":{}", inst.port)))
+            .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).child(format!("host 127.0.0.1 · {}", if running { "proceso en marcha" } else { "proceso detenido" })));
         let host_card = card_pad()
             .flex_1()
             .min_w(px(220.))
             .gap_1()
             .child(label_section("DIRECCIÓN LOCAL"))
-            .child(div().font_family(MONO).text_size(px(13.)).text_color(ink()).child(format!("127.0.0.1:{}", inst.port)))
-            .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child("server.properties › server-port"))
-            .child(div().text_size(px(9.5)).text_color(mute()).child("El cliente se conecta a esta dirección en red local. Si el puerto está ocupado, el servidor no podrá abrirlo."));
+            .child(div().font_family(MONO).text_size(fs(13.)).text_color(ink()).child(format!("127.0.0.1:{}", inst.port)))
+            .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).child("server.properties › server-port"))
+            .child(div().text_size(fs(9.5)).text_color(mute()).child("El cliente se conecta a esta dirección en red local. Si el puerto está ocupado, el servidor no podrá abrirlo."));
         let check_card = card_pad()
             .w(px(260.))
             .flex_none()
@@ -1914,7 +1914,7 @@ impl CubeDeck {
                     .items_center()
                     .gap_2()
                     .child(dot(if occupied { red() } else { navy() }))
-                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(ink_soft()).child(if occupied {
+                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(ink_soft()).child(if occupied {
                         "El puerto está siendo usado por otro proceso en este equipo."
                     } else {
                         "El puerto está libre para enlazarlo ahora mismo."
@@ -1936,10 +1936,10 @@ impl CubeDeck {
             .gap_1()
             .child(label_section("INSTANCIAS QUE COMPARTEN PUERTO"))
             .when(sharing.is_empty(), |d| {
-                d.child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child("Ninguna otra instancia usa este puerto."))
+                d.child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).child("Ninguna otra instancia usa este puerto."))
             })
             .when(!sharing.is_empty(), |d| {
-                d.child(div().text_size(px(9.5)).text_color(red()).child(format!("⚠ Dos instancias en el mismo puerto avisan antes de arrancar: {}", sharing.join(", "))))
+                d.child(div().text_size(fs(9.5)).text_color(red()).child(format!("⚠ Dos instancias en el mismo puerto avisan antes de arrancar: {}", sharing.join(", "))))
             });
 
         div()
@@ -1982,11 +1982,11 @@ impl CubeDeck {
                     .border_1()
                     .border_color(console_rule())
                     .font_family(MONO)
-                    .text_size(px(9.))
+                    .text_size(fs(9.))
                     .text_color(console_ink())
                     .child(command),
             )
-            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child(format!("directorio de trabajo: {}", dir.to_string_lossy())));
+            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child(format!("directorio de trabajo: {}", dir.to_string_lossy())));
         let rows = vec![
             ("Java", java.clone()),
             ("Java detectado", match major {
@@ -2020,7 +2020,7 @@ impl CubeDeck {
             .when(path_java.is_empty(), |d| d.child(kv_row("PATH", "(sin entradas de Java visibles)")))
             .children(path_java.into_iter().map(|p| kv_row("PATH · java", p)))
             .child(kv_row("CWD del proceso", dir.to_string_lossy().to_string()))
-            .child(div().text_size(px(9.5)).text_color(mute()).child("El proceso hereda el entorno de CubeDeck. Los flags y el jar viajan como argumentos; el lector de consola usa stdout, stderr y stdin del proceso."));
+            .child(div().text_size(fs(9.5)).text_color(mute()).child("El proceso hereda el entorno de CubeDeck. Los flags y el jar viajan como argumentos; el lector de consola usa stdout, stderr y stdin del proceso."));
         div()
             .id("launch-scroll")
             .flex()
@@ -2053,7 +2053,7 @@ impl CubeDeck {
                 let level = crate::state::level_for_kind(&ev.kind);
                 let color = match level {
                     mc::Level::Error => red(),
-                    mc::Level::Warn => rgb(0x9A6A12),
+                    mc::Level::Warn => amber(),
                     _ => navy(),
                 };
                 div()
@@ -2065,10 +2065,10 @@ impl CubeDeck {
                     .py(px(6.))
                     .border_b_1()
                     .border_color(rule_soft())
-                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).w(px(60.)).child(crate::state::stamp_for(ev.at)))
+                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).w(px(60.)).child(crate::state::stamp_for(ev.at)))
                     .child(dot(color))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).w(px(56.)).child(level.label()))
-                    .child(div().text_size(px(10.)).text_color(ink_soft()).flex_1().child(ev.message.clone()))
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).w(px(56.)).child(level.label()))
+                    .child(div().text_size(fs(10.)).text_color(ink_soft()).flex_1().child(ev.message.clone()))
                     .child(chip(ev.kind.clone()))
             })
             .collect();
@@ -2089,10 +2089,10 @@ impl CubeDeck {
                     .border_color(rule_soft())
                     .bg(paper2())
                     .child(label_section(format!("ACTIVIDAD DE {} · ÚLTIMOS 100 EVENTOS", inst.name.to_uppercase())))
-                    .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("persistido en SQLite")),
+                    .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("persistido en SQLite")),
             )
             .when(rows.is_empty(), |d| {
-                d.child(div().p(px(18.)).text_size(px(10.)).text_color(mute()).child("Sin eventos registrados para esta instancia."))
+                d.child(div().p(px(18.)).text_size(fs(10.)).text_color(mute()).child("Sin eventos registrados para esta instancia."))
             })
             .child(div().id("inst-activity-list").flex().flex_col().flex_1().min_h(px(0.)).overflow_y_scroll().children(rows))
             .into_any_element()

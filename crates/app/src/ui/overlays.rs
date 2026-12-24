@@ -42,11 +42,11 @@ impl CubeDeck {
             .border_1()
             .border_color(if focused { navy() } else { rule() })
             .text_color(if empty { mute() } else { ink() })
-            .text_size(px(if mono { 10. } else { 10.5 }))
+            .text_size(fs(if mono { 10. } else { 10.5 }))
             .whitespace_nowrap()
             .overflow_hidden()
             .cursor_text()
-            .when(focused, |d| d.bg(rgb(0xFFFFFF)))
+            .when(focused, |d| d.bg(field_bg()))
             .child(shown)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.focus_input(click_field.clone(), window, cx);
@@ -78,10 +78,10 @@ impl CubeDeck {
                     .border_color(if checked { navy() } else { rule() })
                     .bg(if checked { navy() } else { paper3() })
                     .text_color(paper3())
-                    .text_size(px(9.))
+                    .text_size(fs(9.))
                     .child(if checked { "✓" } else { "" }),
             )
-            .child(div().text_size(px(10.)).text_color(ink_soft()).child(label.to_string()))
+            .child(div().text_size(fs(10.)).text_color(ink_soft()).child(label.to_string()))
             .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                 on_toggle(this);
                 cx.notify();
@@ -203,7 +203,7 @@ impl CubeDeck {
                     )
                     .child(
                         div()
-                            .text_size(px(9.5))
+                            .text_size(fs(9.5))
                             .text_color(mute())
                             .child("El proyecto crea una carpeta con sus instancias, una biblioteca de plugins compartida, consolas unificadas y backups."),
                     ),
@@ -267,7 +267,7 @@ impl CubeDeck {
                     .p(px(22.))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(fs(11.))
                             .text_color(ink_soft())
                             .child(format!(
                                 "Hay {live} {} en marcha. Si cierras ahora se detendrán antes de salir.",
@@ -277,7 +277,7 @@ impl CubeDeck {
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(8.5))
+                            .text_size(fs(8.5))
                             .text_color(mute())
                             .child(if stop_all {
                                 "stop_all_on_close = true · se enviará «stop» a cada proceso"
@@ -314,7 +314,7 @@ impl CubeDeck {
                 .gap_2()
                 .py(px(5.))
                 .child(glyph("!", red(), 15.))
-                .child(div().text_size(px(10.5)).text_color(ink_soft()).child(w.message.clone()))
+                .child(div().text_size(fs(10.5)).text_color(ink_soft()).child(w.message.clone()))
         });
         div()
             .flex()
@@ -340,7 +340,7 @@ impl CubeDeck {
                             .py(px(7.))
                             .rounded(px(4.))
                             .bg(warn_bg())
-                            .text_size(px(9.5))
+                            .text_size(fs(9.5))
                             .text_color(mute())
                             .child("Puedes arrancar de todos modos, pero algunos avisos harán que el servidor falle o se caiga."),
                     ),
@@ -390,7 +390,7 @@ impl CubeDeck {
                     .p(px(22.))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(fs(11.))
                             .text_color(ink_soft())
                             .child(format!(
                                 "Se borrará el contenido actual de {inst_name} y se extraerá {name} en su lugar. Esta acción no se puede deshacer."
@@ -399,7 +399,7 @@ impl CubeDeck {
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(8.5))
+                            .text_size(fs(8.5))
                             .text_color(mute())
                             .child("Se recomienda detener la instancia antes de restaurar."),
                     ),
@@ -464,7 +464,7 @@ impl CubeDeck {
             .child(
                 div()
                     .p(px(22.))
-                    .text_size(px(11.))
+                    .text_size(fs(11.))
                     .text_color(ink_soft())
                     .child(format!(
                         "¿Borrar {} {file_name}?",
@@ -524,7 +524,7 @@ impl CubeDeck {
                     .flex_col()
                     .gap_2()
                     .p(px(22.))
-                    .child(div().text_size(px(10.)).text_color(mute()).child(hint))
+                    .child(div().text_size(fs(10.)).text_color(mute()).child(hint))
                     .child(input),
             )
             .child(self.modal_footer(
@@ -670,9 +670,9 @@ impl CubeDeck {
                             .items_center()
                             .gap_2()
                             .child(glyph(Self::tab_icon(&tab), navy(), 13.))
-                            .child(div().text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(ink()).child(label)),
+                            .child(div().text_size(fs(11.)).font_weight(FontWeight::MEDIUM).text_color(ink()).child(label)),
                     )
-                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child(sub))
+                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).child(sub))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.modal = None;
                         this.focus_field = None;
@@ -715,7 +715,7 @@ impl CubeDeck {
                     .p(px(10.))
                     .min_h(px(90.))
                     .when(rows.is_empty(), |d| {
-                        d.child(div().p(px(12.)).text_size(px(10.)).text_color(mute()).child("Sin resultados para esa búsqueda."))
+                        d.child(div().p(px(12.)).text_size(fs(10.)).text_color(mute()).child("Sin resultados para esa búsqueda."))
                     })
                     .children(rows),
             )
@@ -758,7 +758,7 @@ impl CubeDeck {
             .rounded(px(8.))
             .overflow_hidden()
             .child(self.modal_title_bar(&title_text, "CUBEDECK", cx))
-            .child(div().p(px(22.)).text_size(px(11.)).text_color(ink_soft()).child(message))
+            .child(div().p(px(22.)).text_size(fs(11.)).text_color(ink_soft()).child(message))
             .child(self.modal_footer(
                 div().into_any_element(),
                 vec![btn_primary(
@@ -796,9 +796,9 @@ impl CubeDeck {
                             .items_center()
                             .gap_2()
                             .child(glyph("▤", navy(), 13.))
-                            .child(div().text_size(px(11.)).text_color(ink()).child(name)),
+                            .child(div().text_size(fs(11.)).text_color(ink()).child(name)),
                     )
-                    .child(div().font_family(MONO).text_size(px(8.5)).text_color(mute()).child(sub))
+                    .child(div().font_family(MONO).text_size(fs(8.5)).text_color(mute()).child(sub))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         if deploy {
                             this.modal = None;
@@ -841,7 +841,7 @@ impl CubeDeck {
                     .p(px(12.))
                     .min_h(px(90.))
                     .when(rows.is_empty(), |d| {
-                        d.child(div().p(px(12.)).text_size(px(10.)).text_color(mute()).child("Todavía no hay instancias."))
+                        d.child(div().p(px(12.)).text_size(fs(10.)).text_color(mute()).child("Todavía no hay instancias."))
                     })
                     .children(rows),
             )
@@ -1030,12 +1030,12 @@ impl CubeDeck {
                             .bg(if active || done { navy() } else { paper2() })
                             .text_color(if active || done { paper3() } else { mute() })
                             .font_family(MONO)
-                            .text_size(px(8.))
+                            .text_size(fs(8.))
                             .child(if done { "✓".to_string() } else { n.to_string() }),
                     )
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(fs(10.))
                             .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                             .text_color(if active { ink() } else { mute() })
                             .child(labels[i]),
@@ -1090,7 +1090,7 @@ impl CubeDeck {
                 .rounded(px(4.))
                 .bg(err_bg())
                 .text_color(red())
-                .text_size(px(10.))
+                .text_size(fs(10.))
                 .child(e)
         });
 
@@ -1167,10 +1167,10 @@ impl CubeDeck {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(label))
+                            .child(div().text_size(fs(11.)).font_weight(FontWeight::SEMIBOLD).text_color(ink()).child(label))
                             .child(div().text_color(navy()).child(if active { "●" } else { "" })),
                     )
-                    .child(div().font_family(MONO).text_size(px(7.5)).text_color(mute()).child(api))
+                    .child(div().font_family(MONO).text_size(fs(7.5)).text_color(mute()).child(api))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
                         this.wizard.kind = id.clone();
                         this.wizard.error = None;
@@ -1204,7 +1204,7 @@ impl CubeDeck {
                     .border_color(if selected { navy() } else { rule_soft() })
                     .bg(if selected { ok_bg() } else { paper3() })
                     .font_family(MONO)
-                    .text_size(px(8.5))
+                    .text_size(fs(8.5))
                     .text_color(if selected { navy() } else { ink_soft() })
                     .cursor_pointer()
                     .hover(|s| s.border_color(navy()))
@@ -1241,7 +1241,7 @@ impl CubeDeck {
                     .border_1()
                     .border_color(if none_active { navy() } else { rule_soft() })
                     .bg(if none_active { ok_bg() } else { paper3() })
-                    .text_size(px(9.5))
+                    .text_size(fs(9.5))
                     .text_color(if none_active { navy() } else { ink_soft() })
                     .cursor_pointer()
                     .child("Sin proyecto")
@@ -1264,7 +1264,7 @@ impl CubeDeck {
                         .border_1()
                         .border_color(if active { navy() } else { rule_soft() })
                         .bg(if active { ok_bg() } else { paper3() })
-                        .text_size(px(9.5))
+                        .text_size(fs(9.5))
                         .text_color(if active { navy() } else { ink_soft() })
                         .cursor_pointer()
                         .child(pname)
@@ -1323,7 +1323,7 @@ impl CubeDeck {
                             .w(px(180.))
                             .child(label_section("BUILD (OPCIONAL)"))
                             .child(build_input)
-                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("Vacío = última build")),
+                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("Vacío = última build")),
                     ),
             )
             .child(
@@ -1343,7 +1343,7 @@ impl CubeDeck {
                                 div()
                                     .id("wiz-tab-download")
                                     .pb(px(5.))
-                                    .text_size(px(10.))
+                                    .text_size(fs(10.))
                                     .font_weight(if tab_download { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                                     .text_color(if tab_download { navy() } else { mute() })
                                     .border_b(px(2.))
@@ -1359,7 +1359,7 @@ impl CubeDeck {
                                 div()
                                     .id("wiz-tab-own")
                                     .pb(px(5.))
-                                    .text_size(px(10.))
+                                    .text_size(fs(10.))
                                     .font_weight(if !tab_download { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                                     .text_color(if !tab_download { navy() } else { mute() })
                                     .border_b(px(2.))
@@ -1380,7 +1380,7 @@ impl CubeDeck {
                                 .py(px(7.))
                                 .rounded(px(4.))
                                 .bg(paper2())
-                                .text_size(px(9.5))
+                                .text_size(fs(9.5))
                                 .text_color(ink_soft())
                                 .child(api_line),
                         )
@@ -1402,7 +1402,7 @@ impl CubeDeck {
                                         });
                                     }),
                                 ))
-                                .child(div().font_family(MONO).text_size(px(9.)).text_color(mute()).child(own_jar_name)),
+                                .child(div().font_family(MONO).text_size(fs(9.)).text_color(mute()).child(own_jar_name)),
                         )
                     }),
             )
@@ -1447,7 +1447,7 @@ impl CubeDeck {
                     .border_color(if selected { navy() } else { rule_soft() })
                     .bg(if selected { ok_bg() } else { paper3() })
                     .font_family(MONO)
-                    .text_size(px(8.))
+                    .text_size(fs(8.))
                     .text_color(if selected { navy() } else { ink_soft() })
                     .cursor_pointer()
                     .hover(|s| s.border_color(navy()))
@@ -1489,7 +1489,7 @@ impl CubeDeck {
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(8.))
+                            .text_size(fs(8.))
                             .text_color(mute())
                             .child(format!(
                                 "Detectados {} Java en el equipo. Déjalo en «java» para usar el del PATH.",
@@ -1518,7 +1518,7 @@ impl CubeDeck {
                             .flex_1()
                             .child(label_section(format!("MEMORIA ASIGNADA · LÍMITE {max_memory} MB")))
                             .child(memory_input)
-                            .child(div().font_family(MONO).text_size(px(8.)).text_color(mute()).child("Se aplica como -Xms y -Xmx en el arranque.")),
+                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(mute()).child("Se aplica como -Xms y -Xmx en el arranque.")),
                     )
                     .child(
                         div()
@@ -1558,14 +1558,14 @@ impl CubeDeck {
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(8.5))
+                            .text_size(fs(8.5))
                             .text_color(ink_soft())
                             .child(format!("Carpeta: {destination}")),
                     )
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(8.5))
+                            .text_size(fs(8.5))
                             .text_color(ink_soft())
                             .child(if self.wizard.jar_tab == 0 {
                                 format!("Jar: {file_name} · descarga desde la API oficial")
@@ -1576,7 +1576,7 @@ impl CubeDeck {
                     .child(
                         div()
                             .font_family(MONO)
-                            .text_size(px(8.5))
+                            .text_size(fs(8.5))
                             .text_color(ink_soft())
                             .child(format!(
                                 "Puerto: {port_value} · EULA: {} · flags guardados por instancia",
@@ -1649,7 +1649,7 @@ impl CubeDeck {
                     .child(label_section("LO PROPIO DE CUBEDECK"))
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(fs(10.))
                             .text_color(ink_soft())
                             .child("Se crearán server.properties, eula.txt, config.yml, plugins/ y la fila en SQLite. Si hay proyecto, la instancia nace dentro de su carpeta y comparte su biblioteca de plugins."),
                     ),

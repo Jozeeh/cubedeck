@@ -72,7 +72,7 @@ impl CubeDeck {
                 .border_color(if all_active { navy() } else { rule_soft() })
                 .bg(if all_active { paper3() } else { paper() })
                 .font_family(MONO)
-                .text_size(px(8.5))
+                .text_size(fs(8.5))
                 .text_color(if all_active { ink() } else { mute() })
                 .cursor_pointer()
                 .child("● Todos")
@@ -98,7 +98,7 @@ impl CubeDeck {
                     .border_color(if active { navy() } else { rule_soft() })
                     .bg(if active { paper3() } else { paper() })
                     .font_family(MONO)
-                    .text_size(px(8.5))
+                    .text_size(fs(8.5))
                     .text_color(if active { ink() } else { mute() })
                     .cursor_pointer()
                     .child(dot(state_color(inst.state)))
@@ -111,7 +111,7 @@ impl CubeDeck {
             );
         }
 
-        let level_pills: Vec<AnyElement> = [("ERROR", 0usize, red()), ("WARN", 1, rgb(0x9A6A12)), ("INFO", 2, navy())]
+        let level_pills: Vec<AnyElement> = [("ERROR", 0usize, red()), ("WARN", 1, amber()), ("INFO", 2, navy())]
             .into_iter()
             .map(|(label, idx, color)| {
                 let on = self.log_levels[idx];
@@ -126,7 +126,7 @@ impl CubeDeck {
                     .border_color(if on { color } else { rule_soft() })
                     .bg(if on { paper3() } else { paper() })
                     .font_family(MONO)
-                    .text_size(px(8.5))
+                    .text_size(fs(8.5))
                     .text_color(if on { color } else { rule() })
                     .cursor_pointer()
                     .child(label)
@@ -173,7 +173,7 @@ impl CubeDeck {
                     .px(px(12.))
                     .py(px(3.))
                     .font_family(MONO)
-                    .text_size(px(8.5))
+                    .text_size(fs(8.5))
                     .when(is_error, |d| d.bg(rgb(0x2B1619)))
                     .when(!is_error && is_warn, |d| d.bg(rgb(0x1B1A16)))
                     .child(div().flex_none().w(px(54.)).text_color(console_dim()).child(line.stamp.clone()))
@@ -214,7 +214,7 @@ impl CubeDeck {
                             .border_b_1()
                             .border_color(console_rule())
                             .font_family(MONO)
-                            .text_size(px(7.5))
+                            .text_size(fs(7.5))
                             .text_color(console_dim())
                             .child(div().w(px(54.)).child("HORA"))
                             .child(div().w(px(100.)).child("ORIGEN"))
@@ -231,7 +231,7 @@ impl CubeDeck {
                             .overflow_y_scroll()
                             .py(px(4.))
                             .when(row_els.is_empty(), |d| {
-                                d.child(div().p(px(14.)).font_family(MONO).text_size(px(8.5)).text_color(console_dim()).child(
+                                d.child(div().p(px(14.)).font_family(MONO).text_size(fs(8.5)).text_color(console_dim()).child(
                                     "No hay líneas que coincidan con el filtro. Arranca una instancia o cambia los filtros.",
                                 ))
                             })
@@ -249,7 +249,7 @@ impl CubeDeck {
                             .border_t_1()
                             .border_color(console_rule())
                             .font_family(MONO)
-                            .text_size(px(8.))
+                            .text_size(fs(8.))
                             .text_color(console_dim())
                             .child(format!("{} de {} eventos · {} mostrados", filtered.len(), self.state.log.len(), shown.len()))
                             .child("consolas y eventos ordenados por hora"),
@@ -283,7 +283,7 @@ impl CubeDeck {
             .take(5)
             .map(|(msg, warns, errors, source)| {
                 let total = warns + errors;
-                let color = if *errors > 0 { red() } else { rgb(0x9A6A12) };
+                let color = if *errors > 0 { red() } else { amber() };
                 div()
                     .flex()
                     .flex_col()
@@ -300,10 +300,10 @@ impl CubeDeck {
                             .items_center()
                             .justify_between()
                             .w_full()
-                            .child(div().font_family(MONO).text_size(px(8.5)).text_color(ink()).truncate().child(msg.clone()))
-                            .child(div().font_family(MONO).text_size(px(8.)).text_color(color).child(source.clone())),
+                            .child(div().font_family(MONO).text_size(fs(8.5)).text_color(ink()).truncate().child(msg.clone()))
+                            .child(div().font_family(MONO).text_size(fs(8.)).text_color(color).child(source.clone())),
                     )
-                    .child(div().font_family(MONO).text_size(px(7.5)).text_color(mute()).child(format!("{total} ocurrencias · {errors} error(es)")))
+                    .child(div().font_family(MONO).text_size(fs(7.5)).text_color(mute()).child(format!("{total} ocurrencias · {errors} error(es)")))
             })
             .collect();
 
@@ -339,7 +339,7 @@ impl CubeDeck {
             .border_color(rule_soft())
             .child(label_section("ERRORES AGRUPADOS"))
             .when(group_rows.is_empty(), |d| {
-                d.child(div().text_size(px(9.)).text_color(mute()).child("Sin errores ni avisos con los filtros actuales."))
+                d.child(div().text_size(fs(9.)).text_color(mute()).child("Sin errores ni avisos con los filtros actuales."))
             })
             .children(group_rows)
             .child(div().pt(px(6.)).child(hrule_soft()))

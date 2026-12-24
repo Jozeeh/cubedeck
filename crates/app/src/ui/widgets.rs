@@ -2,17 +2,17 @@
 
 use gpui::prelude::*;
 use gpui::{
-    div, rgb, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Rgba, SharedString,
+    div, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Rgba, SharedString,
     Window,
 };
 
-use super::px;
+use super::{fs, px};
 use crate::theme::*;
 
 pub fn label_section(text: impl Into<SharedString>) -> Div {
     div()
         .font_family(MONO)
-        .text_size(px(8.5))
+        .text_size(fs(8.5))
         .text_color(mute())
         .child(text.into())
 }
@@ -20,7 +20,7 @@ pub fn label_section(text: impl Into<SharedString>) -> Div {
 pub fn eyebrow(text: impl Into<SharedString>, color: Rgba) -> Div {
     div()
         .font_family(MONO)
-        .text_size(px(8.5))
+        .text_size(fs(8.5))
         .text_color(color)
         .child(text.into())
 }
@@ -28,7 +28,7 @@ pub fn eyebrow(text: impl Into<SharedString>, color: Rgba) -> Div {
 pub fn mono(text: impl Into<SharedString>, size: f32, color: Rgba) -> Div {
     div()
         .font_family(MONO)
-        .text_size(px(size))
+        .text_size(fs(size))
         .text_color(color)
         .child(text.into())
 }
@@ -37,7 +37,7 @@ pub fn title(text: impl Into<SharedString>, size: f32) -> Div {
     div()
         .font_family(DISPLAY)
         .font_weight(FontWeight::BOLD)
-        .text_size(px(size))
+        .text_size(fs(size))
         .text_color(ink())
         .child(text.into())
 }
@@ -81,10 +81,10 @@ pub fn btn_primary(
         .rounded(px(4.))
         .bg(navy())
         .text_color(paper3())
-        .text_size(px(10.5))
+        .text_size(fs(10.5))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x183B5A)))
+        .hover(|s| s.bg(navy_hover()))
         .active(|s| s.opacity(0.85))
         .child(label.into())
         .on_click(on_click)
@@ -110,7 +110,7 @@ pub fn btn_secondary(
         .border_1()
         .border_color(rule())
         .text_color(ink())
-        .text_size(px(10.5))
+        .text_size(fs(10.5))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|s| s.bg(paper2()))
@@ -137,7 +137,7 @@ pub fn btn_danger(
         .rounded(px(4.))
         .bg(red())
         .text_color(paper3())
-        .text_size(px(10.5))
+        .text_size(fs(10.5))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|s| s.opacity(0.9))
@@ -162,7 +162,7 @@ pub fn btn_ghost(
         .px(px(8.))
         .rounded(px(4.))
         .text_color(ink_soft())
-        .text_size(px(10.))
+        .text_size(fs(10.))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(|s| s.bg(paper2()))
@@ -183,7 +183,7 @@ pub fn chip(text: impl Into<SharedString>) -> Div {
         .border_color(rule_soft())
         .bg(paper3())
         .font_family(MONO)
-        .text_size(px(7.5))
+        .text_size(fs(7.5))
         .text_color(mute())
         .child(text.into())
 }
@@ -198,7 +198,7 @@ pub fn pill(text: impl Into<SharedString>, bg: Rgba, fg: Rgba) -> Div {
         .rounded(px(3.))
         .bg(bg)
         .font_family(MONO)
-        .text_size(px(7.5))
+        .text_size(fs(7.5))
         .text_color(fg)
         .child(text.into())
 }
@@ -216,14 +216,14 @@ pub fn kv_row(label: &str, value: impl Into<SharedString>) -> Div {
         .py(px(2.))
         .child(
             div()
-                .text_size(px(9.5))
+                .text_size(fs(9.5))
                 .text_color(mute())
                 .child(label.to_string()),
         )
         .child(
             div()
                 .font_family(MONO)
-                .text_size(px(9.))
+                .text_size(fs(9.))
                 .text_color(ink_soft())
                 .child(value.into()),
         )
@@ -267,13 +267,13 @@ pub fn empty_state(title_text: &str, body: &str) -> Div {
             div()
                 .font_family(DISPLAY)
                 .font_weight(FontWeight::BOLD)
-                .text_size(px(15.))
+                .text_size(fs(15.))
                 .text_color(ink_soft())
                 .child(title_text.to_string()),
         )
         .child(
             div()
-                .text_size(px(10.))
+                .text_size(fs(10.))
                 .text_color(mute())
                 .child(body.to_string()),
         )
